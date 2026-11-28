@@ -2,7 +2,7 @@
 import { Route } from './sim/route.js';
 import { parseGpx, routeFromPoints } from './sim/routeMath.js';
 import { BikePhysics, DEFAULT_PARAMS } from './sim/physics.js';
-import { GEAR_RATIOS, clampGear } from './sim/gears.js';
+import { GEAR_RATIOS, DEFAULT_GEAR, clampGear } from './sim/gears.js';
 import { TrainerControl } from './sim/trainerControl.js';
 import { RideSession } from './sim/session.js';
 import { DemoTrainer, DemoHrm } from './sim/demo.js';
@@ -16,14 +16,14 @@ import { log, getLog, onLog } from './util/log.js';
 
 const $ = (id) => document.getElementById(id);
 const POSITIONS = { tt: 0.25, drops: 0.30, hoods: 0.36 };
-const DEFAULTS = { riderMass: 75, bikeMass: 9, position: 'tt', difficulty: 100, demo: false };
+const DEFAULTS = { riderMass: 75, bikeMass: 11, position: 'tt', difficulty: 100, demo: false, shiftMode: 'auto' };
 
 const settings = { ...DEFAULTS, ...load('settings', {}) };
 let route = null;
 let session = new RideSession();
 const physics = new BikePhysics();
 const control = new TrainerControl();
-let gear = clampGear(load('gear', 11));
+let gear = clampGear(load('gear', DEFAULT_GEAR));
 const live = { power: 0, cadence: 0, speedKmh: 0, trainerAt: 0, hr: 0, hrAt: 0, trainerHr: 0 };
 let powerHist = [];
 let trainer = null;
@@ -66,8 +66,19 @@ function createDevices() {
     hrm = new DemoHrm(trainer);
   } else {
     trainer = new FtmsTrainer();
+    trainer.hubWanted = settings.shiftMode !== 'ftms';
     hrm = new HeartRateMonitor();
   }
+  trainer.addEventListener('mode', (e) => {
+    control.reset();
+    if (!settings.demo) {
+      toast(e.detail === 'native'
+        ? 'Trenażer: natywne biegi – zmiana biegu działa od razu'
+        : 'Trenażer: biegi przez symulację FTMS (tryb awaryjny)', 4000);
+    }
+    renderChips();
+    pushTrainer(performance.now(), true);
+  });
   trainer.addEventListener('data', (e) => {
     const d = e.detail;
     if (d.power !== undefined) live.power = d.power;
@@ -111,6 +122,9 @@ function renderChips() {
   $('chip-click').dataset.state = deviceState(click);
   const txt = (dev) => ({ on: `połączony${dev.name ? ` – ${dev.name}` : ''}`, connecting: 'łączenie…', off: 'niepołączony' })[deviceState(dev)];
   if (trainer) { $('m-trainer').textContent = txt(trainer); $('m-btn-trainer').textContent = trainer.state === 'off' ? 'Połącz' : 'Rozłącz'; }
+  $('m-shift').textContent = !trainer?.connected ? 'trenażer niepołączony'
+    : trainer.mode === 'native' ? 'teraz: natywne biegi w trenażerze'
+      : trainer.mode === 'ftms' ? 'teraz: symulacja FTMS' : 'ustalanie…';
   if (hrm) { $('m-hrm').textContent = txt(hrm); $('m-btn-hrm').textContent = hrm.state === 'off' ? 'Połącz' : 'Rozłącz'; }
   $('m-click').textContent = txt(click) + (click.battery != null ? `, bateria ${click.battery}%` : '');
   $('m-btn-click').textContent = click.state === 'off' && !click.renewing ? 'Połącz' : 'Rozłącz';
@@ -121,22 +135,38 @@ function shift(dir) {
   const ng = clampGear(gear + dir);
   if (ng === gear) return;
   gear = ng;
+  pushTrainer(performance.now(), true); // najpierw trenażer – opór ma się zmienić od razu
   save('gear', gear);
   const el = $('v-gear');
   el.textContent = String(gear + 1);
+  $('v-ratio').textContent = fmt(GEAR_RATIOS[gear], 2);
   el.parentElement.parentElement.animate?.([{ background: '#22344a' }, { background: '' }], { duration: 350 });
-  pushTrainer(performance.now(), true);
 }
 
 function pushTrainer(now, force = false) {
+  if (!trainer?.connected || !route) return;
+  const params = physicsParams();
   const grade = session.running ? route.gradeAt(session.distance) : 0;
-  const p = control.compute({ grade, gearRatio: GEAR_RATIOS[gear], params: physicsParams(), difficulty: settings.difficulty / 100 });
-  if (trainer?.connected && (control.shouldSend(p, now) || force)) {
+  const difficulty = settings.difficulty / 100;
+  if (trainer.mode === 'native') {
+    // Natywne biegi: trenażer dostaje przełożenie i nachylenie i sam liczy opór (jak w Zwift i Rouvy).
+    trainer.setNative({
+      ratio: GEAR_RATIOS[gear],
+      grade: Math.round(grade * difficulty * 10000) / 100, // % z dokładnością 0,01
+      riderKg: params.riderMass,
+      bikeKg: params.bikeMass,
+      cw: Math.round(params.rho * params.cda * 1000) / 1000, // kg/m (siła = ½·Cw·v², jak ANT+ FE-C)
+      crr: params.crr,
+    });
+    return;
+  }
+  if (trainer.mode !== 'ftms') return; // trwa ustalanie sposobu sterowania
+  const p = control.compute({ grade, gearRatio: GEAR_RATIOS[gear], params, difficulty });
+  if (control.shouldSend(p, now) || force) {
     control.last = p;
     control.lastSentAt = now;
     trainer.setSimulation(p);
   }
-  return p;
 }
 
 // ---------- Pętla główna ----------
@@ -196,12 +226,13 @@ function render(now, cur) {
     : `następny 1 km: ${fmtGrade(route.gradeAhead(d, 1000))}%`;
 
   $('v-speed').textContent = fmt(physics.v * 3.6, 1);
-  $('v-speed-avg').textContent = session.movingTime > 5 ? fmt(session.avgSpeed * 3.6, 1) : '—';
+  $('v-speed-sub').innerHTML = speedSubText(d);
   const p3 = power3s(now);
   $('v-power').textContent = p3 == null ? '—' : fmt(p3);
   $('v-hr').textContent = cur.hr ? fmt(cur.hr) : '—';
   $('v-cad').textContent = now - live.trainerAt < 3000 ? fmt(cur.cadence) : '—';
   $('v-gear').textContent = String(gear + 1);
+  $('v-ratio').textContent = fmt(GEAR_RATIOS[gear], 2);
   $('v-dist').textContent = fmt(d / 1000, 2);
   const togo = Math.max(0, route.total - d);
   $('v-togo').textContent = `${fmt(togo / 1000, 1)} km`;
@@ -218,11 +249,37 @@ function render(now, cur) {
     lastDraw = now;
     drawAhead($('c-ahead'), route, d);
     drawFullProfile($('c-profile'), route, d);
-    const p = control.last;
-    $('m-diag').textContent = `bieg ${gear + 1} (×${fmt(GEAR_RATIOS[gear], 2)}), ` +
-      `przełożenie fizyczne ${control.rpEff ? fmt(control.rpEff, 2) : '?'}${control.calibrated ? '' : ' (kalibracja)'}, ` +
-      (p ? `wysłano: nachylenie ${fmt(p.grade, 2)}%, cw ${fmt(p.cw, 2)}` : 'brak wysłanych parametrów');
+    $('m-diag').textContent = diagText();
   }
+}
+
+/** Pod prędkością: ostrzeżenie przed zakrętem (jak na prawdziwej trasie trzeba zwolnić) albo średnia. */
+function speedSubText(d) {
+  const c = session.running ? route.nextSlow(d, 250) : null;
+  if (c && (physics.v * 3.6 > c.vmax - 3 || c.dist < 40)) {
+    const what = c.deg >= 150 ? 'nawrót' : 'zakręt';
+    const where = c.dist > 8 ? ` za ${fmt(Math.round(c.dist / 10) * 10)} m` : '';
+    return `<b class="cw">${what}${where}</b> · max ${c.vmax} km/h`;
+  }
+  return `śr. <b>${session.movingTime > 5 ? fmt(session.avgSpeed * 3.6, 1) : '—'}</b> km/h`;
+}
+
+function diagText() {
+  const head = `bieg ${gear + 1} (przełożenie ${fmt(GEAR_RATIOS[gear], 2)})`;
+  if (!trainer?.connected) return `${head}, trenażer niepołączony`;
+  if (trainer.mode === 'native') {
+    const s = trainer.nativeSent;
+    return `${head}, natywne biegi` +
+      (trainer.ackRatio != null ? `, trenażer potwierdził ${fmt(trainer.ackRatio, 2)}` : ', czekam na potwierdzenie') +
+      (s ? `, wysłano: nachylenie ${fmt(s.grade, 2)}%, Cw ${fmt(s.cw, 2)}, masa ${fmt(s.riderKg + s.bikeKg, 1)} kg` : '');
+  }
+  if (trainer.mode === 'ftms') {
+    const p = control.last;
+    return `${head}, symulacja FTMS, przełożenie fizyczne ${control.rpEff ? fmt(control.rpEff, 2) : '?'}` +
+      `${control.calibrated ? '' : ' (kalibracja)'}, ` +
+      (p ? `wysłano: nachylenie ${fmt(p.grade, 2)}%, Cw ${fmt(p.cw, 2)}` : 'brak wysłanych parametrów');
+  }
+  return `${head}, ustalanie sposobu sterowania…`;
 }
 
 function renderStartButton() {
@@ -358,7 +415,9 @@ async function requestWakeLock() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && session.state === 'running') requestWakeLock();
+  if (document.visibilityState === 'hidden') autosave(); // np. połączenie telefoniczne, zamknięcie Bluefy
 });
+window.addEventListener('pagehide', () => autosave());
 
 // ---------- Komunikaty ----------
 let toastTimer = null;
@@ -378,6 +437,7 @@ function fillMenu() {
   $('s-position').value = settings.position;
   $('s-diff').value = settings.difficulty;
   $('s-diff-v').textContent = `${settings.difficulty}%`;
+  $('s-shift').value = settings.shiftMode;
   $('m-route').textContent = routeInfoText();
   $('m-log').value = getLog();
   renderChips();
@@ -385,7 +445,7 @@ function fillMenu() {
 
 function saveSettings() {
   settings.riderMass = Math.max(35, Math.min(160, Number($('s-rider').value) || DEFAULTS.riderMass));
-  settings.bikeMass = Math.max(5, Math.min(25, Number($('s-bike').value) || DEFAULTS.bikeMass));
+  settings.bikeMass = Math.max(5, Math.min(30, Number($('s-bike').value) || DEFAULTS.bikeMass));
   settings.position = $('s-position').value;
   settings.difficulty = Number($('s-diff').value) || 100;
   $('s-diff-v').textContent = `${settings.difficulty}%`;
@@ -411,6 +471,18 @@ function bindUi() {
     createDevices();
     updateBanner();
     toast(settings.demo ? 'Tryb demo: strzałki ↑/↓ zmieniają moc wirtualnego zawodnika' : 'Tryb demo wyłączony');
+  });
+  $('s-shift').addEventListener('change', () => {
+    settings.shiftMode = $('s-shift').value === 'ftms' ? 'ftms' : 'auto';
+    save('settings', settings);
+    if (settings.demo || !(trainer instanceof FtmsTrainer)) return;
+    trainer.hubWanted = settings.shiftMode !== 'ftms';
+    if (trainer.device && trainer.state !== 'off') {
+      // Ponowne połączenie, żeby trenażer przeszedł na wybrany sposób sterowania.
+      trainer.disconnect();
+      setTimeout(() => trainer.connect(), 800);
+      toast('Łączę trenażer ponownie…');
+    }
   });
   for (const id of ['s-rider', 's-bike', 's-position', 's-diff']) {
     $(id).addEventListener('change', saveSettings);
@@ -480,6 +552,8 @@ function bindUi() {
     }
   });
   window.addEventListener('resize', () => { lastDraw = 0; });
+  // Po obróceniu telefonu iOS zmienia wymiary z opóźnieniem – narysuj wykresy jeszcze raz.
+  window.addEventListener('orientationchange', () => { lastDraw = 0; setTimeout(() => { lastDraw = 0; }, 500); });
 }
 
 function updateBanner() {

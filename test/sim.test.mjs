@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { BikePhysics, DEFAULT_PARAMS, steadySpeed, resistance } from '../docs/js/sim/physics.js';
-import { GEAR_RATIOS, GEAR_COUNT, speedForCadence } from '../docs/js/sim/gears.js';
+import { GEAR_RATIOS, GEAR_COUNT, DEFAULT_GEAR, clampGear, speedForCadence } from '../docs/js/sim/gears.js';
+import { DemoTrainer } from '../docs/js/sim/demo.js';
 import { TrainerControl, TRAINER_ASSUMED_MASS } from '../docs/js/sim/trainerControl.js';
 import { RideSession } from '../docs/js/sim/session.js';
 import { Route } from '../docs/js/sim/route.js';
-import { parseGpx, routeFromPoints, splitLaps } from '../docs/js/sim/routeMath.js';
+import { parseGpx, routeFromPoints, splitLaps, detectCorners, cornerSpeed } from '../docs/js/sim/routeMath.js';
 
 const P = { ...DEFAULT_PARAMS, riderMass: 75, bikeMass: 9, cda: 0.25 };
 
@@ -37,9 +38,14 @@ test('Fizyka: ograniczenie prędkości przed nawrotem hamuje', () => {
   assert.ok(b.v <= 12 - 5 && b.v >= 5);
 });
 
-test('Biegi: 24 przełożenia od 1,0 do 4,8, rosnące', () => {
-  assert.equal(GEAR_RATIOS.length, GEAR_COUNT);
-  assert.ok(Math.abs(GEAR_RATIOS[0] - 1.0) < 1e-9 && Math.abs(GEAR_RATIOS[23] - 4.8) < 1e-9);
+test('Biegi: 24 przełożenia jak w Zwift (0,75 … 5,49), bieg 12 = 2,40', () => {
+  assert.equal(GEAR_COUNT, 24);
+  assert.equal(GEAR_RATIOS[0], 0.75);
+  assert.equal(GEAR_RATIOS[DEFAULT_GEAR], 2.4);
+  assert.equal(GEAR_RATIOS[23], 5.49);
+  assert.equal(clampGear(99), 23);
+  assert.equal(clampGear(-3), 0);
+  assert.equal(clampGear('x'), 0);
   for (let i = 1; i < GEAR_COUNT; i++) assert.ok(GEAR_RATIOS[i] > GEAR_RATIOS[i - 1]);
   assert.ok(Math.abs(speedForCadence(90, 3.0) * 3.6 - 34.1) < 0.2);
 });
@@ -50,7 +56,7 @@ test('Sterowanie trenażerem: kalibracja przełożenia i parametry przy k = 1', 
   assert.ok(Math.abs(c.rpEff - 3.0) < 0.01);
   const p = c.compute({ grade: 0, gearRatio: 3.0, params: P });
   assert.ok(Math.abs(p.k - 1) < 0.01);
-  assert.ok(Math.abs(p.cw - 0.5 * P.rho * P.cda) < 0.011);
+  assert.ok(Math.abs(p.cw - P.rho * P.cda) < 0.011); // Cw jak ANT+ FE-C: siła = ½·Cw·v²
   assert.ok(Math.abs(p.grade - 100 * (84 / TRAINER_ASSUMED_MASS) * P.crr) < 0.02);
 });
 
@@ -62,7 +68,7 @@ test('Sterowanie trenażerem: cięższy bieg = większy opór, moc zgodna z mode
   assert.ok(hard.cw > easy.cw && hard.grade > easy.grade);
   // Moc na trenażerze (przy jego prędkości) = moc w świecie wirtualnym (przy prędkości ×k).
   const vt = speedForCadence(90, 3.0);
-  const pTrainer = (TRAINER_ASSUMED_MASS * 9.80665 * Math.sin(Math.atan(hard.grade / 100)) + hard.cw * vt * vt) * vt;
+  const pTrainer = (TRAINER_ASSUMED_MASS * 9.80665 * Math.sin(Math.atan(hard.grade / 100)) + 0.5 * hard.cw * vt * vt) * vt;
   const vv = vt * hard.k;
   const pVirtual = resistance(vv, 0.03, P) * vv;
   assert.ok(Math.abs(pTrainer - pVirtual) / pVirtual < 0.03, `${pTrainer} vs ${pVirtual}`);
@@ -99,10 +105,47 @@ test('Trasa IRONMAN Hamburg (oficjalny GPX): 2 × 88,5 km, podjazd do Altony, ag
   for (let d = 0; d < r.total; d += 100) assert.ok(Math.abs(r.gradeAt(d)) <= 0.15);
   const climb = r.nextClimb(3500);
   assert.ok(climb && climb.in < 1500 && climb.grade > 0.025, JSON.stringify(climb));
-  const turn = r.slow[0].d;
-  assert.ok(r.speedCap(turn) <= 18 / 3.6 + 0.01, `cap ${r.speedCap(turn)}`);
-  assert.ok(r.speedCap(turn - 100) > r.speedCap(turn));
-  assert.equal(r.speedCap(turn - 1000), Infinity);
+  // Ostre zakręty: kilkadziesiąt na pętlę, najwolniejszy to agrafka przy ~87,5 km.
+  assert.ok(r.slow.length >= 15 && r.slow.length <= 40, `zakrętów ${r.slow.length}`);
+  const hairpin = r.slow.reduce((a, b) => (b.vmax < a.vmax ? b : a));
+  assert.ok(Math.abs(hairpin.d - 87480) < 150 && hairpin.vmax <= 20 && hairpin.deg >= 150, JSON.stringify(hairpin));
+  assert.ok(r.speedCap(hairpin.d) <= hairpin.vmax / 3.6 + 0.01, `cap ${r.speedCap(hairpin.d)}`);
+  assert.ok(r.speedCap(hairpin.d - 100) > r.speedCap(hairpin.d));
+  assert.equal(r.speedCap(45000), Infinity); // długa prosta bez zakrętów
+  const next = r.nextSlow(2300);
+  assert.ok(next && Math.abs(next.dist - 200) < 30 && next.vmax < 35, JSON.stringify(next));
+  assert.equal(r.nextSlow(r.lapLength + 2300).d, next.d); // druga pętla – te same zakręty
+});
+
+test('Zakręty: kąt → bezpieczna prędkość, wykrycie na śladzie', () => {
+  assert.ok(Math.abs(cornerSpeed(90) - 29.7) < 0.5);
+  assert.ok(cornerSpeed(180) < 17 && cornerSpeed(120) < 25 && cornerSpeed(60) > 40);
+  const N = 1 / 111195; // stopień szerokości na metr
+  const E = N / Math.cos((53.5 * Math.PI) / 180);
+  const at = (n, e) => ({ lat: 53.5 + n * N, lon: 10 + e * E });
+  // 500 m na północ, potem 500 m na wschód: jeden zakręt 90° → ~30 km/h
+  const right = [at(0, 0), at(250, 0), at(500, 0), at(500, 250), at(500, 500)];
+  const c1 = detectCorners(right);
+  assert.equal(c1.length, 1);
+  assert.ok(Math.abs(c1[0].d - 500) < 15 && Math.abs(c1[0].vmax - 30) <= 2, JSON.stringify(c1));
+  // Nawrót: 500 m na północ, 12 m w bok i z powrotem → ~16–18 km/h
+  const uturn = [at(0, 0), at(500, 0), at(500, 12), at(0, 12)];
+  const c2 = detectCorners(uturn);
+  assert.equal(c2.length, 1);
+  assert.ok(c2[0].vmax <= 18 && c2[0].deg >= 160, JSON.stringify(c2));
+  // Łagodny łuk 90° o promieniu 200 m – bez hamowania
+  const arc = [];
+  for (let i = 0; i <= 60; i++) { const a = (i / 60) * (Math.PI / 2); arc.push(at(200 * Math.sin(a), 200 - 200 * Math.cos(a))); }
+  assert.deepEqual(detectCorners([at(-300, 0), ...arc, at(200, 500)]), []);
+});
+
+test('Zakręty: przy końcu pętli widać zakręt z początku następnej, na mecie już nie', () => {
+  const r = new Route({ laps: 2, step: 25, ele: new Array(41).fill(5), slow: [{ d: 100, vmax: 20, deg: 100 }] });
+  assert.equal(r.lapLength, 1000);
+  assert.equal(Math.round(r.nextSlow(800).dist), 300);
+  assert.ok(r.speedCap(980) < Infinity);
+  assert.equal(r.nextSlow(1800), null); // ostatnia pętla: za metą nie ma zakrętu
+  assert.equal(r.speedCap(1960), Infinity);
 });
 
 test('GPX: wczytanie pliku z wysokościami', () => {
@@ -137,4 +180,19 @@ const OFFICIAL = new URL('../tools/source/IMHH26_Bike_v0.2_2Runden.gpx', import.
 test('Oficjalny GPX (jeśli jest lokalnie): wykrycie 2 pętli', { skip: !fs.existsSync(OFFICIAL) }, () => {
   const s = splitLaps(parseGpx(fs.readFileSync(OFFICIAL, 'utf8')));
   assert.equal(s.laps, 2);
+});
+
+test('Demo z natywnymi biegami: cięższy bieg = większa moc przy tej samej kadencji, potem niższa kadencja', () => {
+  const d = new DemoTrainer();
+  d.mode = 'native';
+  d.cadence = 90;
+  d.setNative({ ratio: 2.4, grade: 0 });
+  const easy = d.load().need;
+  d.setNative({ ratio: 4.24 });
+  const hard = d.load().need;
+  assert.ok(hard > 2.5 * easy, `${easy} → ${hard}`);
+  assert.equal(d.ackRatio, 4.24);
+  for (let i = 0; i < 200; i++) d.tick();
+  assert.ok(d.cadence < 90, `kadencja ${d.cadence}`);
+  assert.ok(Math.abs(d.load().need - d.targetPower) < 25);
 });

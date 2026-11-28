@@ -46,6 +46,9 @@ export function shiftButtons(bitmap) {
 
 const startsWithRideOn = (b) => b.length >= 6 && RIDE_ON.every((x, i) => b[i] === x);
 
+/** Czy nazwa urządzenia wygląda na trenażer (a nie manetkę). */
+export const isTrainerName = (name = '') => /^(kickr|wahoo|zwift hub|hub one)/i.test(String(name).trim());
+
 export class ZwiftClick extends BleDevice {
   constructor() {
     super('Manetka');
@@ -66,6 +69,17 @@ export class ZwiftClick extends BleDevice {
       filters: [{ services: [SERVICE_NEW] }, { namePrefix: 'Zwift' }],
       optionalServices: [SERVICE_NEW, SERVICE_OLD, uuid16(0x180f), uuid16(0x180a)],
     };
+  }
+
+  /** Trenażer z natywnymi biegami ma tę samą usługę co manetka – nie pozwól wybrać go jako manetki. */
+  async choose() {
+    if (!navigator.bluetooth) throw new Error('Ta przeglądarka nie obsługuje Bluetooth');
+    const device = await navigator.bluetooth.requestDevice(this.requestOptions());
+    if (isTrainerName(device.name)) {
+      throw new Error(`„${device.name}” to trenażer, nie manetka. Jako manetkę wybierz „Zwift Click”.`);
+    }
+    this.attach(device);
+    await this.connect();
   }
 
   async setup(server) {

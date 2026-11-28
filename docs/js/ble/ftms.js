@@ -1,6 +1,17 @@
-// Trenażer przez standard Bluetooth FTMS (Fitness Machine Service) – np. Wahoo KICKR CORE 2.
+// Trenażer Wahoo KICKR CORE 2 (i inne trenażery Bluetooth FTMS).
+//
+// Sterowanie oporem na dwa sposoby:
+//  - „native”: natywne wirtualne biegi trenażera (protokół Zwift, jak w Zwift i Rouvy) – trenażer dostaje
+//    przełożenie i nachylenie i sam od razu ustawia opór. Używane automatycznie, gdy trenażer to obsługuje.
+//  - „ftms”: standardowa symulacja FTMS (0x11) – bieg wliczany w nachylenie i opór powietrza (awaryjnie).
+// Dane (moc, kadencja, prędkość) zawsze przez standard FTMS (Indoor Bike Data).
 import { BleDevice } from './device.js';
-import { uuid16, bytesOf, toHex, writeWithResponse } from './bytes.js';
+import { uuid16, bytesOf, toHex, writeWithResponse, writeWithoutResponse } from './bytes.js';
+import {
+  HUB_SERVICE, HUB_SERVICE_OLD, HUB_ASYNC, HUB_SYNC_RX, HUB_SYNC_TX,
+  HELLO, HELLO_SHORT, INFO_REQUEST, STATUS_REQUEST,
+  physicalCommand, simulationCommand, parseHubMessage,
+} from './zwiftHub.js';
 import { log } from '../util/log.js';
 
 export const FTMS_SERVICE = uuid16(0x1826);
@@ -18,6 +29,18 @@ export const OP = {
 };
 
 const RESULT_TEXT = { 1: 'OK', 2: 'nieobsługiwane', 3: 'zły parametr', 4: 'operacja nieudana', 5: 'brak kontroli' };
+const HUB_KEEPALIVE_MS = 2000; // nachylenie ponawiane co 2 s, żeby trenażer nie wyszedł z trybu jazdy
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(cond, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (cond()) return true;
+    await sleep(40);
+  }
+  return cond();
+}
 
 /** Dekodowanie charakterystyki Indoor Bike Data (0x2AD2). */
 export function parseIndoorBikeData(input) {
@@ -63,12 +86,26 @@ export class FtmsTrainer extends BleDevice {
     this.inflight = null;
     this.lastSim = null;
     this.data = {};
+    // Natywne biegi (protokół Zwift)
+    this.hubWanted = true; // ustawienie „Zmiana biegów”: false = zawsze symulacja FTMS
+    this.hub = null; // { rx } – charakterystyka poleceń
+    this.mode = null; // 'native' | 'ftms' | null (ustalanie)
+    this.native = null; // żądany stan { ratio, grade, riderKg, bikeKg, cw, crr }
+    this.nativeSent = null; // ostatnio wysłany stan
+    this.hubPending = new Map();
+    this.hubWriting = false;
+    this.hubHello = false;
+    this.hubErrors = 0;
+    this.ackRatio = null; // przełożenie potwierdzone przez trenażer
+    this.acks = 0;
+    this.hubData = null;
+    this.logged = new Set();
   }
 
   requestOptions() {
     return {
       filters: [{ services: [FTMS_SERVICE] }, { namePrefix: 'KICKR' }],
-      optionalServices: [FTMS_SERVICE, uuid16(0x1818), uuid16(0x180a)],
+      optionalServices: [FTMS_SERVICE, uuid16(0x1818), uuid16(0x180a), HUB_SERVICE, HUB_SERVICE_OLD],
     };
   }
 
@@ -85,18 +122,187 @@ export class FtmsTrainer extends BleDevice {
     } catch { /* status opcjonalny */ }
     await data.startNotifications();
     this.listen(data, (v) => this.onData(v));
+    this.mode = null;
+    this.hub = this.hubWanted ? await this.setupHub(server) : null;
+  }
+
+  async setupHub(server) {
+    let svc = null;
+    for (const id of [HUB_SERVICE, HUB_SERVICE_OLD]) {
+      try { svc = await server.getPrimaryService(id); break; } catch { /* brak tej usługi */ }
+    }
+    if (!svc) {
+      log('Trenażer: brak usługi natywnych biegów (Zwift) – biegi przez symulację FTMS');
+      return null;
+    }
+    try {
+      const rx = await svc.getCharacteristic(HUB_SYNC_RX);
+      const tx = await svc.getCharacteristic(HUB_SYNC_TX);
+      const asyncCh = await svc.getCharacteristic(HUB_ASYNC);
+      await tx.startNotifications();
+      this.listen(tx, (v) => this.onHub(v));
+      await asyncCh.startNotifications();
+      this.listen(asyncCh, (v) => this.onHub(v));
+      return { rx };
+    } catch (e) {
+      log(`Trenażer: usługa natywnych biegów niedostępna (${e?.message || e}) – biegi przez symulację FTMS`);
+      return null;
+    }
   }
 
   afterConnect() {
-    // Przejęcie sterowania, start, i ponowne wysłanie ostatnich parametrów symulacji.
-    this.requestControl().then(() => {
-      this.command(new Uint8Array([OP.START])).catch(() => { /* nie każdy trenażer wymaga */ });
-      if (this.lastSim) this.setSimulation(this.lastSim);
-    });
+    this.nativeSent = null;
+    this.ackRatio = null;
+    if (this.hub) this.startNative();
+    else this.startFtms();
+  }
+
+  setMode(mode) {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    log(mode === 'native'
+      ? 'Trenażer: natywne biegi włączone (protokół Zwift) – opór zmienia sam trenażer, od razu'
+      : 'Trenażer: sterowanie przez symulację FTMS (biegi wliczane w nachylenie)');
+    this.dispatchEvent(new CustomEvent('mode', { detail: mode }));
+  }
+
+  // ---------- Natywne biegi (protokół Zwift) ----------
+  async startNative() {
+    const ok = await this.hubHandshake();
+    if (!this.connected) return;
+    if (!ok) {
+      log('Trenażer: brak odpowiedzi na „RideOn” – przechodzę na symulację FTMS');
+      this.hub = null;
+      this.startFtms();
+      return;
+    }
+    this.setMode('native');
+    this.hubSend(INFO_REQUEST, 'info');
+    this.applyNative();
+  }
+
+  async hubHandshake() {
+    for (const hello of [HELLO, HELLO_SHORT]) {
+      if (!this.hub || !this.connected) return false;
+      this.hubHello = false;
+      try {
+        await writeWithoutResponse(this.hub.rx, hello);
+      } catch (e) {
+        log(`Trenażer: nie wysłano „RideOn” (${e?.message || e})`);
+        return false;
+      }
+      if (await waitFor(() => this.hubHello || !this.connected, 2500) && this.hubHello) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Stan jazdy dla natywnych biegów: ratio (przełożenie), grade [%], riderKg, bikeKg, cw [kg/m], crr.
+   * Wysyła tylko to, co się zmieniło. Zmiana biegu idzie od razu.
+   */
+  setNative(state) {
+    this.native = { ...this.native, ...state };
+    if (this.mode === 'native' && this.connected) this.applyNative();
+  }
+
+  applyNative() {
+    const n = this.native;
+    if (!n || !this.hub || n.ratio == null) return;
+    const now = Date.now();
+    const s = this.nativeSent;
+    if (!s) {
+      // Pełna konfiguracja jak w Zwift: przełożenie z masami, parametry trasy, jeszcze raz przełożenie
+      // (trenażer przyjmuje biegi dopiero po pierwszym nachyleniu), na koniec pytanie o przyjęte przełożenie.
+      this.hubSend(physicalCommand({ ratio: n.ratio, bikeKg: n.bikeKg, riderKg: n.riderKg }), 'phys');
+      this.hubSend(simulationCommand({ wind: 0, grade: n.grade, cw: n.cw, crr: n.crr }), 'sim');
+      this.hubSend(physicalCommand({ ratio: n.ratio }), 'gear');
+      this.hubSend(STATUS_REQUEST, 'status');
+      this.nativeSent = { ...n, at: now };
+      return;
+    }
+    if (n.riderKg !== s.riderKg || n.bikeKg !== s.bikeKg) {
+      this.hubSend(physicalCommand({ ratio: n.ratio, bikeKg: n.bikeKg, riderKg: n.riderKg }), 'phys');
+    } else if (n.ratio !== s.ratio) {
+      this.hubSend(physicalCommand({ ratio: n.ratio }), 'gear');
+    }
+    let at = s.at;
+    if (n.cw !== s.cw || n.crr !== s.crr) {
+      this.hubSend(simulationCommand({ grade: n.grade, cw: n.cw, crr: n.crr }), 'sim');
+      at = now;
+    } else if (Math.abs(n.grade - s.grade) >= 0.05 || now - s.at >= HUB_KEEPALIVE_MS) {
+      this.hubSend(simulationCommand({ grade: n.grade }), 'sim');
+      at = now;
+    }
+    this.nativeSent = { ...n, grade: at === now ? n.grade : s.grade, at };
+  }
+
+  /** Kolejka zapisów do trenażera; nowsze polecenie tego samego rodzaju zastępuje starsze. */
+  hubSend(bytes, key) {
+    if (!this.hub) return;
+    this.hubPending.set(key ?? Symbol('cmd'), bytes);
+    this.hubFlush();
+  }
+
+  async hubFlush() {
+    if (this.hubWriting) return;
+    this.hubWriting = true;
+    try {
+      while (this.hubPending.size && this.hub && this.connected) {
+        const [key, bytes] = this.hubPending.entries().next().value;
+        this.hubPending.delete(key);
+        try {
+          await writeWithoutResponse(this.hub.rx, bytes);
+        } catch (e) {
+          if (++this.hubErrors <= 5) log(`Trenażer: błąd zapisu (${e?.message || e}) ${toHex(bytes)}`);
+        }
+        await sleep(12);
+      }
+    } finally {
+      this.hubWriting = false;
+    }
+  }
+
+  onHub(value) {
+    const m = parseHubMessage(value);
+    if (m.type === 'rideOn') {
+      if (!this.hubHello) log('Trenażer: uzgodnienie „RideOn” przyjęte');
+      this.hubHello = true;
+    } else if (m.type === 'gear') {
+      this.ackRatio = m.ratio;
+      this.acks++;
+      if (this.acks <= 3) log(`Trenażer: przyjął przełożenie ${m.ratio.toFixed(2).replace('.', ',')}`);
+    } else if (m.type === 'riding') {
+      this.hubData = { ...m, t: Date.now() };
+      this.logOnce('riding', `Trenażer: dane jazdy (Zwift) ${toHex(value)}`);
+    } else if (m.type === 'text' || m.type === 'info') {
+      if (m.text) this.logOnce(`t:${m.text}`, `Trenażer: ${m.text}`);
+    } else {
+      const b = bytesOf(value);
+      this.logOnce(`u:${b[0]}`, `Trenażer: nieznana wiadomość ${toHex(b)}`);
+    }
+  }
+
+  logOnce(key, text) {
+    if (this.logged.has(key) || this.logged.size > 60) return;
+    this.logged.add(key);
+    log(text);
+  }
+
+  // ---------- Symulacja FTMS (awaryjnie) ----------
+  startFtms() {
+    // Kolejność w kolejce: przejęcie sterowania, start, dopiero potem parametry symulacji.
+    const control = this.requestControl();
+    this.command(new Uint8Array([OP.START])).catch(() => { /* nie każdy trenażer wymaga */ });
+    this.setMode('ftms');
+    control.then((ok) => { if (ok && this.lastSim) this.setSimulation(this.lastSim); });
   }
 
   onLost() {
     this.cp = null;
+    this.hub = null;
+    this.mode = null;
+    this.hubPending.clear();
+    this.hubHello = false;
     if (this.inflight) { clearTimeout(this.inflight.timer); this.inflight.reject(new Error('rozłączono')); }
     this.inflight = null;
     for (const q of this.queue) q.reject(new Error('rozłączono'));
@@ -115,10 +321,10 @@ export class FtmsTrainer extends BleDevice {
     }
   }
 
-  /** Parametry symulacji (grade w %, cw w kg/m). Starsze nieprzesłane zastępuje nowszymi. */
+  /** Parametry symulacji FTMS (grade w %, cw w kg/m). Starsze nieprzesłane zastępuje nowszymi. */
   setSimulation(params) {
     this.lastSim = params;
-    if (!this.connected) return;
+    if (!this.connected || this.mode !== 'ftms') return;
     this.command(simPayload(params), 'sim').catch((e) => {
       if (e.message !== 'zastąpione') log(`Trenażer: symulacja – ${e.message}`);
     });
@@ -172,14 +378,21 @@ export class FtmsTrainer extends BleDevice {
     } else {
       log(`Trenażer: odpowiedź bez zapytania ${toHex(b)}`);
     }
-    if (result === 5 && req !== OP.REQUEST_CONTROL) setTimeout(() => this.requestControl(), 300);
+    if (result === 5 && req !== OP.REQUEST_CONTROL && this.mode === 'ftms') setTimeout(() => this.requestControl(), 300);
   }
 
   onStatus(value) {
     const b = bytesOf(value);
     if (b[0] === 0xff) {
-      log('Trenażer: utracono sterowanie – przejmuję ponownie');
-      setTimeout(() => this.requestControl(), 500);
+      if (this.mode === 'ftms') {
+        log('Trenażer: utracono sterowanie – przejmuję ponownie');
+        setTimeout(() => this.requestControl(), 500);
+      } else {
+        this.logOnce('st:ff', 'Trenażer: inna aplikacja/urządzenie przejęło sterowanie FTMS');
+      }
+    } else {
+      // Np. 0x12 = zmieniono parametry symulacji, 0x08 = zmieniono moc docelową (także przez inne urządzenie).
+      this.logOnce(`st:${b[0]}`, `Trenażer: status FTMS ${toHex(b)}`);
     }
   }
 

@@ -1,10 +1,12 @@
-// Sterowanie oporem trenażera tak, by „czuł się” wirtualny bieg na trasie Hamburga.
+// Awaryjne sterowanie oporem przez symulację FTMS (0x11) – gdy trenażer nie obsługuje natywnych biegów.
+// (KICKR CORE 2 obsługuje natywne biegi – wtedy przełożenie liczy sam trenażer, patrz ble/zwiftHub.js.)
 //
-// Trenażer w trybie symulacji (FTMS 0x11) liczy opór z nachylenia i współczynnika
-// aerodynamicznego przy SWOJEJ prędkości v_t (wynikającej z fizycznego przełożenia, np. Zwift Cog).
+// Trenażer w trybie symulacji liczy opór z nachylenia i współczynnika aerodynamicznego przy SWOJEJ
+// prędkości v_t (wynikającej z fizycznego przełożenia, np. Zwift Cog). Cw jak w standardzie ANT+ FE-C:
+// siła oporu powietrza = ½·Cw·v², Cw = ρ·CdA [kg/m].
 // W wirtualnym biegu prędkość to v = k·v_t, gdzie k = przełożenie wirtualne / fizyczne.
 // Żeby moc przy tej samej kadencji była jak w świecie wirtualnym:
-//   cw_t   = ½·ρ·CdA · k³
+//   Cw_t    = ρ·CdA · k³
 //   grade_t = k · (m / m_t) · (sinθ + Crr·cosθ)
 // Fizyczne przełożenie (efektywne) kalibrujemy na bieżąco z prędkości i kadencji trenażera.
 import { WHEEL } from './gears.js';
@@ -42,7 +44,7 @@ export class TrainerControl {
     const m = params.riderMass + params.bikeMass;
     let g = 100 * k * (m / TRAINER_ASSUMED_MASS) * (difficulty * Math.sin(th) + params.crr * Math.cos(th));
     g = Math.max(-10, Math.min(16, g));
-    let cw = 0.5 * params.rho * params.cda * k ** 3;
+    let cw = params.rho * params.cda * k ** 3;
     cw = Math.max(0, Math.min(2.54, cw));
     return { grade: Math.round(g * 100) / 100, crr: 0, cw: Math.round(cw * 100) / 100, windSpeed: 0, k };
   }

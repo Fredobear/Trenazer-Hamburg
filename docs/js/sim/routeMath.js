@@ -186,24 +186,53 @@ export function splitLaps(points, { tolM = 30 } = {}) {
   return { lapPoints: pts.slice(0, best.i + 1), laps };
 }
 
-/** Nawroty i agrafki: zmiana kierunku > 150° na odcinku ±200 m (miejsca hamowania). */
-export function detectTurnarounds(rs, step, { windowM = 200, minDeg = 150, vmax = 18 } = {}) {
-  const r = Math.PI / 180;
-  const brg = (a, b) => {
-    const y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
-    const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
-    return (Math.atan2(y, x) / r + 360) % 360;
-  };
-  const k = Math.max(2, Math.round(windowM / step));
-  const found = [];
-  for (let i = k; i < rs.length - k; i++) {
-    let diff = Math.abs(brg(rs[i - k], rs[i]) - brg(rs[i], rs[i + k]));
-    if (diff > 180) diff = 360 - diff;
-    if (diff < minDeg) continue;
-    const last = found[found.length - 1];
-    if (last && rs[i].d - last.d < 300) { if (diff > last.diff) { last.d = rs[i].d; last.diff = diff; } } else found.push({ d: rs[i].d, diff });
+const DEG = Math.PI / 180;
+
+/** Kierunek (azymut) odcinka a→b w stopniach. */
+function bearing(a, b) {
+  const y = Math.sin((b.lon - a.lon) * DEG) * Math.cos(b.lat * DEG);
+  const x = Math.cos(a.lat * DEG) * Math.sin(b.lat * DEG) - Math.sin(a.lat * DEG) * Math.cos(b.lat * DEG) * Math.cos((b.lon - a.lon) * DEG);
+  return (Math.atan2(y, x) / DEG + 360) % 360;
+}
+
+/**
+ * Bezpieczna prędkość [km/h] w zakręcie o kącie skrętu `deg`: najszerszy łuk, jaki mieści się
+ * na jezdni szerokości `roadWidth` (R = w / (1 − cos(θ/2))), przy przyspieszeniu bocznym `latAcc` [m/s²].
+ * 90° → ~30 km/h, 120° → ~23 km/h, nawrót 180° → ~16 km/h.
+ */
+export function cornerSpeed(deg, { roadWidth = 5, latAcc = 4 } = {}) {
+  const R = roadWidth / Math.max(1e-6, 1 - Math.cos((deg / 2) * DEG));
+  return Math.sqrt(latAcc * R) * 3.6;
+}
+
+/**
+ * Ostre zakręty i nawroty – miejsca, w których na prawdziwej trasie trzeba zwolnić.
+ * Kąt skrętu = różnica kierunku 10–40 m przed punktem i 10–40 m za nim (ślad co 5 m);
+ * zostają zakręty, przy których bezpieczna prędkość < maxKmh. Zwraca [{ d, vmax, deg }].
+ */
+export function detectCorners(points, { step = 5, nearM = 10, farM = 40, minDeg = 60, maxKmh = 38, mergeM = 40 } = {}) {
+  const { points: rs, step: st } = resampleTrack(points, step, { exact: true });
+  const k1 = Math.max(1, Math.round(nearM / st));
+  const k2 = Math.max(k1 + 1, Math.round(farM / st));
+  const defl = new Float64Array(rs.length);
+  for (let i = k2; i < rs.length - k2; i++) {
+    let d = Math.abs(bearing(rs[i - k2], rs[i - k1]) - bearing(rs[i + k1], rs[i + k2]));
+    if (d > 180) d = 360 - d;
+    defl[i] = d;
   }
-  return found.map((f) => ({ d: Math.round(f.d), vmax }));
+  const found = [];
+  for (let i = 1; i < rs.length - 1; i++) {
+    if (defl[i] < minDeg || defl[i] < defl[i - 1] || defl[i] < defl[i + 1]) continue;
+    const last = found[found.length - 1];
+    if (last && rs[i].d - last.d < mergeM) {
+      if (defl[i] > last.deg) { last.d = rs[i].d; last.deg = defl[i]; }
+      continue;
+    }
+    found.push({ d: rs[i].d, deg: defl[i] });
+  }
+  return found
+    .map((f) => ({ d: Math.round(f.d), vmax: Math.round(cornerSpeed(f.deg)), deg: Math.round(f.deg) }))
+    .filter((c) => c.vmax < maxKmh);
 }
 
 /**
@@ -223,7 +252,7 @@ export function routeFromPoints(points, { name = 'Własna trasa', laps = 1, step
     step: st,
     lapLength: Math.round(total),
     ele: ele.map((e) => Math.round(e * 10) / 10),
-    slow: detectTurnarounds(rs, st),
+    slow: detectCorners(split.lapPoints),
     stats: profileStats(ele, st),
   };
 }

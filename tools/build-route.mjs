@@ -2,14 +2,14 @@
 // Buduje profil trasy dla aplikacji z oficjalnego pliku GPX IRONMAN Hamburg.
 //  1) wczytuje ślad, wykrywa powtarzające się pętle (zostawia jedną + liczbę pętli),
 //  2) próbkuje co ~25 m, wysokości z pliku GPX i/lub z modelu terenu EU-DEM 25 m (OpenTopoData),
-//  3) czyści i wygładza profil, wykrywa nawroty (miejsca hamowania),
+//  3) czyści i wygładza profil, wykrywa ostre zakręty i nawroty (miejsca hamowania),
 //  4) zapisuje docs/route/hamburg.json (sam profil wysokości – bez współrzędnych).
 // Użycie: node tools/build-route.mjs tools/source/IMHH26_Bike_v0.2_2Runden.gpx [--ele=avg|dem|gpx]
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { parseGpx, cumulative, splitLaps, detectTurnarounds, resampleTrack, cleanElevation, profileStats } from '../docs/js/sim/routeMath.js';
+import { parseGpx, cumulative, splitLaps, detectCorners, resampleTrack, cleanElevation, profileStats } from '../docs/js/sim/routeMath.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const UA = 'trenazer-route-builder/1.0';
@@ -69,8 +69,9 @@ async function main() {
   const stats = profileStats(ele, step);
   console.log(`Wynik (${ELE}):`, stats);
 
-  const turns = detectTurnarounds(rs, step);
-  for (const t of turns) console.log(`  nawrót/agrafka: ${(t.d / 1000).toFixed(2)} km pętli (hamowanie do ${t.vmax} km/h)`);
+  const turns = detectCorners(lap);
+  console.log(`Ostre zakręty i nawroty: ${turns.length} na pętlę`);
+  for (const t of turns) console.log(`  ${(t.d / 1000).toFixed(2)} km pętli: ${t.deg}° → do ${t.vmax} km/h`);
 
   const data = {
     name: 'IRONMAN Hamburg 2026 – trasa rowerowa',

@@ -63,16 +63,37 @@ export class Route {
     return null;
   }
 
-  /** Ograniczenie prędkości [m/s] przed nawrotami (hamowanie z opóźnieniem decel). */
+  /**
+   * Zakręty/nawroty w pobliżu: odległość od zawodnika (ujemna = tuż za nim, do 25 m – wyjście z zakrętu).
+   * Uwzględnia początek kolejnej pętli, gdy zawodnik jest przy końcu bieżącej.
+   */
+  slowNear(d, ahead = 400) {
+    const out = [];
+    if (d >= this.total) return out;
+    const dl = this.local(d);
+    const more = this.lapIndex(d) < this.laps - 1;
+    for (const z of this.slow) {
+      let dist = z.d - dl;
+      if (dist < -25 && more) dist += this.lapLength;
+      if (dist >= -25 && dist <= ahead) out.push({ ...z, dist });
+    }
+    return out;
+  }
+
+  /** Ograniczenie prędkości [m/s] przed zakrętami i nawrotami (hamowanie z opóźnieniem decel). */
   speedCap(d, decel = 2.5) {
     let cap = Infinity;
-    const dl = this.local(d);
-    for (const z of this.slow) {
-      const dist = z.d - dl;
-      if (dist < -25 || dist > 400) continue;
+    for (const z of this.slowNear(d)) {
       const v = z.vmax / 3.6;
-      cap = Math.min(cap, Math.sqrt(v * v + 2 * decel * Math.max(0, dist)));
+      cap = Math.min(cap, Math.sqrt(v * v + 2 * decel * Math.max(0, z.dist)));
     }
     return cap;
+  }
+
+  /** Najbliższy zakręt przed zawodnikiem (lub ten, w którym właśnie jest). */
+  nextSlow(d, ahead = 400) {
+    let best = null;
+    for (const z of this.slowNear(d, ahead)) if (!best || z.dist < best.dist) best = z;
+    return best;
   }
 }

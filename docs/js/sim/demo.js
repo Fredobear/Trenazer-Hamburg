@@ -18,28 +18,60 @@ class DemoDevice extends EventTarget {
 
 /**
  * Wirtualny zawodnik: chce jechać z mocą docelową (strzałki ↑/↓ zmieniają ją o 10 W)
- * i dopasowuje kadencję do oporu ustawionego przez aplikację – jak człowiek na trenażerze.
+ * i dopasowuje kadencję do oporu – jak człowiek na trenażerze. Opór jak w KICKR z natywnymi biegami:
+ * przy kadencji c i przełożeniu R prędkość wirtualna v = c·R·obwód koła, a moc jak na drodze przy tej prędkości.
  */
 export class DemoTrainer extends DemoDevice {
   constructor() {
     super('Trenażer (demo)');
+    this.mode = null;
     this.targetPower = 200;
     this.cadence = 85;
-    this.rp = 3.2; // fizyczne przełożenie (np. 45/14)
-    this.sim = { grade: 0, cw: 0.15 };
+    this.rp = 3.2; // fizyczne przełożenie (np. 45/14) – dla trybu FTMS
+    this.sim = { grade: 0, cw: 0.3 };
+    this.native = { ratio: 2.4, grade: 0, riderKg: 75, bikeKg: 9, cw: 0.3, crr: 0.004 };
+    this.ackRatio = null;
     this.power = 0;
+  }
+
+  connect() {
+    if (this.timer) return;
+    this.mode = 'native';
+    super.connect();
+    this.dispatchEvent(new CustomEvent('mode', { detail: this.mode }));
+  }
+
+  disconnect() { super.disconnect(); this.mode = null; }
+
+  setNative(s) {
+    this.native = { ...this.native, ...s };
+    this.ackRatio = this.native.ratio;
   }
 
   setSimulation(p) { this.sim = p; }
 
+  /** Prędkość widziana przez trenażer [m/s] i moc potrzebna przy obecnej kadencji [W]. */
+  load() {
+    if (this.mode === 'native') {
+      const n = this.native;
+      const v = (this.cadence / 60) * n.ratio * WHEEL;
+      const th = Math.atan(n.grade / 100);
+      const m = n.riderKg + n.bikeKg;
+      return { v, need: (m * G * (Math.sin(th) + n.crr * Math.cos(th)) + 0.5 * n.cw * v * v) * v };
+    }
+    const v = (this.cadence / 60) * this.rp * WHEEL;
+    const th = Math.atan(this.sim.grade / 100);
+    return { v, need: (TRAINER_ASSUMED_MASS * G * Math.sin(th) + 0.5 * this.sim.cw * v * v) * v };
+  }
+
   tick() {
-    const vt = (this.cadence / 60) * this.rp * WHEEL;
-    const need = (TRAINER_ASSUMED_MASS * G * (this.sim.grade / 100) + this.sim.cw * vt * vt) * vt;
+    const { need } = this.load();
     const err = (this.targetPower - need) / Math.max(60, this.targetPower);
     this.cadence = Math.max(55, Math.min(115, this.cadence * (1 + 0.05 * err)));
-    this.power = Math.max(0, need + (Math.random() - 0.5) * 14);
+    const { v, need: now } = this.load();
+    this.power = Math.max(0, now + (Math.random() - 0.5) * 14);
     this.dispatchEvent(new CustomEvent('data', {
-      detail: { power: Math.round(this.power), cadence: Math.round(this.cadence), speedKmh: vt * 3.6, t: performance.now() },
+      detail: { power: Math.round(this.power), cadence: Math.round(this.cadence), speedKmh: v * 3.6, t: performance.now() },
     }));
   }
 }

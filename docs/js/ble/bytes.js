@@ -68,6 +68,8 @@ export function writeWithResponse(ch, data) {
 }
 
 export function writeWithoutResponse(ch, data) {
-  if (typeof ch.writeValueWithoutResponse === 'function') return ch.writeValueWithoutResponse(data);
+  const p = ch.properties;
+  if (typeof ch.writeValueWithoutResponse === 'function' && (!p || p.writeWithoutResponse)) return ch.writeValueWithoutResponse(data);
+  if (typeof ch.writeValueWithResponse === 'function' && p?.write) return ch.writeValueWithResponse(data);
   return ch.writeValue(data);
 }

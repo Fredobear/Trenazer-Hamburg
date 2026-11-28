@@ -110,7 +110,28 @@ export function drawAhead(canvas, route, d, ahead = 3000) {
     if (k + 250 < x1) {
       ctx.fillStyle = gradeColor(g);
       const label = `${g >= 0.0005 ? '+' : ''}${fmt(g * 100, 1)}%`;
-      ctx.fillText(label, X(k + 250), 2);
+      const half = ctx.measureText(label).width / 2 + 1;
+      ctx.fillText(label, Math.min(w - pad.r - half, Math.max(pad.l + half, X(k + 250))), 2);
+    }
+  }
+  // Ostre zakręty i nawroty: przerywana linia i prędkość [km/h], do której trzeba zwolnić.
+  ctx.font = '600 10px -apple-system, system-ui, sans-serif';
+  let lastLabel = -Infinity;
+  for (let L = route.lapIndex(x0); L <= route.lapIndex(x1); L++) {
+    for (const z of route.slow || []) {
+      const pos = L * route.lapLength + z.d;
+      if (pos < x0 || pos > x1) continue;
+      const xs = X(pos);
+      ctx.strokeStyle = 'rgba(242, 201, 76, 0.6)';
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(xs, pad.t + 12); ctx.lineTo(xs, h - pad.b); ctx.stroke();
+      ctx.setLineDash([]);
+      if (xs - lastLabel < 22) continue;
+      lastLabel = xs;
+      ctx.fillStyle = '#f2c94c';
+      const right = xs > w - 22;
+      ctx.textAlign = right ? 'right' : 'left';
+      ctx.fillText(String(z.vmax), xs + (right ? -3 : 3), pad.t + 1);
     }
   }
   const mxp = X(d);

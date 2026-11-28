@@ -33,7 +33,7 @@
       <div class="tile speed">
         <div class="label">Prędkość</div>
         <div class="value"><span id="v-speed">0,0</span><span class="unit">km/h</span></div>
-        <div class="sub">śr. <b id="v-speed-avg">—</b> km/h</div>
+        <div class="sub" id="v-speed-sub">śr. <b>—</b> km/h</div>
       </div>
     </section>
 
@@ -41,8 +41,8 @@
       <div class="tile"><div class="label">Moc 3 s</div><div class="value"><span id="v-power">—</span><span class="unit">W</span></div></div>
       <div class="tile"><div class="label">Tętno</div><div class="value"><span id="v-hr">—</span><span class="unit">bpm</span></div></div>
       <div class="tile"><div class="label">Kadencja</div><div class="value"><span id="v-cad">—</span><span class="unit">rpm</span></div></div>
-      <div class="tile gear"><div class="label">Bieg</div><div class="value"><span id="v-gear">12</span><span class="unit">/24</span></div></div>
-      <div class="tile"><div class="label">Dystans</div><div class="value"><span id="v-dist">0,00</span><span class="unit">km</span></div><div class="sub">do mety <b id="v-togo">—</b></div></div>
+      <div class="tile gear"><div class="label">Bieg</div><div class="value"><span id="v-gear">12</span><span class="unit">/24</span></div><div class="sub"><span class="lw">przełożenie</span><span class="sw">przeł.</span> <b id="v-ratio">2,40</b></div></div>
+      <div class="tile"><div class="label">Dystans</div><div class="value"><span id="v-dist">0,00</span><span class="unit">km</span></div><div class="sub"><span class="lw">do mety</span><span class="sw">meta</span> <b id="v-togo">—</b></div></div>
       <div class="tile"><div class="label">Czas</div><div class="value"><span id="v-time">0:00:00</span></div><div class="sub">meta ~<b id="v-eta">—</b></div></div>
     </section>
 
@@ -74,14 +74,20 @@
         <div class="row"><span>Trenażer <small id="m-trainer">—</small></span><button type="button" id="m-btn-trainer">Połącz</button></div>
         <div class="row"><span>Pulsometr <small id="m-hrm">—</small></span><button type="button" id="m-btn-hrm">Połącz</button></div>
         <div class="row"><span>Manetka Zwift Click <small id="m-click">—</small></span><button type="button" id="m-btn-click">Połącz</button></div>
-        <p class="hint">Manetka: wybierz <b>prawy</b> kontroler (z przyciskiem +). „+” = cięższy bieg, „B” = lżejszy. Nie aktualizuj firmware manetek w aplikacji Zwift.</p>
+        <p class="hint">Manetka: wybierz <b>prawy</b> kontroler „Zwift Click” (z przyciskiem +), nie trenażer. „+” = cięższy bieg, „B” = lżejszy. Nie aktualizuj firmware manetek w aplikacji Zwift.</p>
+        <label class="row"><span>Zmiana biegów <small id="m-shift">—</small></span>
+          <select id="s-shift">
+            <option value="auto">W trenażerze – od razu, jak Zwift/Rouvy</option>
+            <option value="ftms">Przez nachylenie FTMS – awaryjnie</option>
+          </select>
+        </label>
         <label class="row"><span>Tryb demo (bez sprzętu)</span><input type="checkbox" id="s-demo"></label>
       </section>
 
       <section>
         <h3>Zawodnik</h3>
         <label class="row"><span>Masa ciała</span><span><input type="number" id="s-rider" min="35" max="160" step="0.5" inputmode="decimal"> kg</span></label>
-        <label class="row"><span>Masa roweru</span><span><input type="number" id="s-bike" min="5" max="25" step="0.1" inputmode="decimal"> kg</span></label>
+        <label class="row"><span>Masa roweru z wyposażeniem <small>rower, bidony, kask, buty</small></span><span><input type="number" id="s-bike" min="5" max="30" step="0.1" inputmode="decimal"> kg</span></label>
         <label class="row"><span>Pozycja</span>
           <select id="s-position">
             <option value="tt">Czasowa – lemondka (CdA 0,25)</option>
