@@ -1,6 +1,9 @@
 // Trenażer – IRONMAN Hamburg. Główna logika aplikacji.
 import { Route } from './sim/route.js';
-import { parseGpx, routeFromPoints } from './sim/routeMath.js';
+import { decodeRouteFile, parseRouteFile } from './sim/routeFile.js';
+import { analyzeTrack, buildRouteData, elevationSamples, fetchElevations, shapePath, MAX_LAPS, ELEVATION_CREDIT } from './sim/routeImport.js';
+import { RouteLibrary, DEFAULT_ROUTE } from './routeLibrary.js';
+import { MAX_GRADE } from './sim/routeMath.js';
 import { BikePhysics, DEFAULT_PARAMS } from './sim/physics.js';
 import { GEAR_RATIOS, DEFAULT_GEAR, clampGear } from './sim/gears.js';
 import { TrainerControl } from './sim/trainerControl.js';
@@ -19,6 +22,7 @@ const POSITIONS = { tt: 0.25, drops: 0.30, hoods: 0.36 };
 const DEFAULTS = { riderMass: 75, bikeMass: 11, position: 'tt', difficulty: 100, demo: false, shiftMode: 'auto' };
 
 const settings = { ...DEFAULTS, ...load('settings', {}) };
+const library = new RouteLibrary({ load, save, remove });
 let route = null;
 let session = new RideSession();
 const physics = new BikePhysics();
@@ -43,19 +47,276 @@ const physicsParams = () => ({
 
 // ---------- Trasa ----------
 async function loadRoute() {
-  const custom = load('route.custom', null);
-  if (custom) {
-    try { return new Route(custom); } catch { log('Własna trasa uszkodzona – wracam do Hamburga'); remove('route.custom'); }
+  try {
+    const res = await fetch('route/hamburg.json', { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`Nie udało się wczytać trasy (${res.status})`);
+    library.addBuiltin({ ...(await res.json()), id: DEFAULT_ROUTE });
+  } catch (e) {
+    log(`Trasa Hamburg: ${e.message}`);
+    if (library.activeId() === DEFAULT_ROUTE) throw e; // bez sieci da się jechać tylko zapisaną trasą
   }
-  const res = await fetch('route/hamburg.json', { cache: 'no-cache' });
-  if (!res.ok) throw new Error(`Nie udało się wczytać trasy (${res.status})`);
-  return new Route(await res.json());
+  if (library.migrateLegacy()) log('Własna trasa z poprzedniej wersji przeniesiona do listy tras');
+  const id = library.activeId();
+  try {
+    return library.route(id);
+  } catch (e) {
+    log(`Trasa ${id} niedostępna (${e.message}) – wracam do Hamburga`);
+    library.setActive(DEFAULT_ROUTE);
+    return library.route(DEFAULT_ROUTE);
+  }
 }
 
-function routeInfoText() {
-  const s = route.stats || {};
-  return `${route.name}: ${route.laps} × ${fmt(route.lapLength / 1000, 1)} km = ${fmt(route.total / 1000, 1)} km, ` +
-    `przewyższenie ~${fmt(route.totalGain)} m, nachylenia od ${fmt(s.minGrade ?? 0, 1)}% do ${fmt(s.maxGrade ?? 0, 1)}%.`;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+/** Polska odmiana: 1 pętla, 2–4 pętle, 5 pętli (12–14 pętli). */
+function plural(n, one, few, many) {
+  const t = n % 100, u = n % 10;
+  if (n === 1) return one;
+  return u >= 2 && u <= 4 && (t < 12 || t > 14) ? few : many;
+}
+const lapsText = (n) => `${n} ${plural(n, 'pętla', 'pętle', 'pętli')}`;
+const KINDS = { laps: 'pętle w pliku', loop: 'pętla', outback: 'tam i z powrotem', line: 'z punktu A do B' };
+
+function routeInfoText(r = route) {
+  const s = r.stats || {};
+  const len = r.laps > 1 ? `${r.laps} × ${fmt(r.lapLength / 1000, 1)} km = ${fmt(r.total / 1000, 1)} km` : `${fmt(r.total / 1000, 1)} km`;
+  return `${r.name}: ${len}, przewyższenie ~${fmt(r.totalGain)} m, nachylenia od ${fmt(s.minGrade ?? 0, 1)}% do ${fmt(s.maxGrade ?? 0, 1)}%.`;
+}
+
+/** Szczegóły wybranej trasy pod listą: źródło wysokości, zakręty, podjazdy. */
+function routeDetailText(r = route) {
+  const d = r.data || {};
+  const parts = [];
+  if (d.source?.ele === 'dem') parts.push(`Wysokości: ${ELEVATION_CREDIT}.`);
+  else if (d.source?.ele === 'file') parts.push('Wysokości z pliku, oczyszczone i wygładzone.');
+  else if (typeof d.source === 'string') parts.push(d.source);
+  parts.push(`Zakręty do zwolnienia: ${r.slow.length}${r.closed ? ' na pętlę' : ''}.`);
+  return parts.join(' ');
+}
+
+/** Trwająca jazda blokuje zmianę trasy (dystans i średnie dotyczą bieżącej trasy). */
+const rideInProgress = () => session.state === 'running' || session.state === 'paused';
+
+/** Przełączenie trasy bez przeładowania strony – trenażer, tętno i manetka zostają połączone. */
+function switchRoute(id) {
+  if (rideInProgress()) {
+    toast('Najpierw zakończ jazdę („Zakończ”) albo ją wyzeruj – potem zmienisz trasę', 5000);
+    return false;
+  }
+  const r = library.route(id);
+  library.setActive(id);
+  route = r;
+  newRide();
+  lastDraw = 0;
+  log(`Trasa: ${routeInfoText()}`);
+  pushTrainer(performance.now(), true);
+  renderRoutes();
+  return true;
+}
+
+function setRouteLaps(id, delta) {
+  if (id === route.id && rideInProgress()) {
+    toast('Liczbę pętli zmienisz po zakończeniu jazdy', 4000);
+    return;
+  }
+  library.setLaps(id, library.lapsFor(id) + delta);
+  if (id === route.id) {
+    route = library.route(id);
+    lastDraw = 0;
+  }
+  renderRoutes();
+}
+
+let deleteArmed = { id: null, at: 0 };
+function deleteRoute(id, btn) {
+  if (id === route.id && rideInProgress()) {
+    toast('Nie można usunąć trasy w trakcie jazdy', 4000);
+    return;
+  }
+  if (deleteArmed.id !== id || Date.now() - deleteArmed.at > 4000) {
+    deleteArmed = { id, at: Date.now() };
+    btn.textContent = 'Na pewno? Naciśnij ponownie';
+    setTimeout(() => { if (deleteArmed.id === id && Date.now() - deleteArmed.at >= 4000) renderRoutes(); }, 4100);
+    return;
+  }
+  deleteArmed = { id: null, at: 0 };
+  const name = library.get(id)?.name || 'trasa';
+  library.remove(id);
+  if (id === route.id) switchRoute(DEFAULT_ROUTE);
+  renderRoutes();
+  toast(`Usunięto: ${name}`);
+}
+
+function sparkSvg(vals) {
+  if (!vals?.length) return '<svg class="spark" aria-hidden="true"></svg>';
+  const w = 64, h = 32;
+  let mn = Infinity, mx = -Infinity;
+  for (const v of vals) { if (v < mn) mn = v; if (v > mx) mx = v; }
+  const span = Math.max(15, mx - mn);
+  const pts = vals.map((v, i) => `${((i / (vals.length - 1)) * w).toFixed(1)},${(h - 2 - ((v - mn) / span) * (h - 6)).toFixed(1)}`);
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,${h} ${pts.join(' ')} ${w},${h}"/></svg>`;
+}
+
+function routeCardHtml(r) {
+  const active = r.id === route.id;
+  const laps = r.closed ? library.lapsFor(r.id) : 1;
+  const dist = laps > 1 ? `${laps} × ${fmt(r.lapLength / 1000, 1)} km` : `${fmt(r.lapLength / 1000, 1)} km`;
+  const facts = [dist, `↑ ${fmt((r.gain || 0) * laps)} m`];
+  if (r.maxGrade != null) facts.push(`do ${fmt(r.maxGrade, 1)}%`);
+  facts.push(KINDS[r.kind] && r.kind !== 'laps' ? KINDS[r.kind] : 'pętla');
+  return `<div class="rc${active ? ' on' : ''}" data-id="${esc(r.id)}">${sparkSvg(r.spark)}
+    <div class="rc-main">
+      <div class="rc-name">${esc(r.name)}</div>
+      <small>${facts.join(' · ')}</small>
+      <div class="rc-actions">
+        ${r.closed ? `<span class="stepper"><button type="button" data-act="laps" data-d="-1" aria-label="Mniej pętli"${laps <= 1 ? ' disabled' : ''}>−</button><span>${lapsText(laps)}</span><button type="button" data-act="laps" data-d="1" aria-label="Więcej pętli"${laps >= MAX_LAPS ? ' disabled' : ''}>+</button></span>` : ''}
+        ${active ? '<span class="rc-tag">✓ wybrana</span>' : '<button type="button" data-act="use">Jedź tą trasą</button>'}
+        ${r.builtin ? '' : '<button type="button" data-act="del" class="danger">Usuń</button>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderRoutes() {
+  if (!$('menu').open || !route) return;
+  $('m-routes').innerHTML = library.list().map(routeCardHtml).join('');
+  $('m-route').textContent = routeDetailText();
+}
+
+// ---------- Wczytanie nowej trasy z pliku (GPX / TCX) ----------
+let pending = null; // { analysis, eleSamples, data, laps, abort }
+
+async function onRouteFile(file) {
+  try {
+    const parsed = parseRouteFile(decodeRouteFile(new Uint8Array(await file.arrayBuffer())), file.name);
+    const analysis = analyzeTrack(parsed);
+    pending = { analysis, eleSamples: null, data: null, laps: analysis.laps, abort: null };
+    log(`Plik trasy ${file.name}: ${parsed.format.toUpperCase()}, ${parsed.points.length} punktów, ${KINDS[analysis.kind]}, ` +
+      `${analysis.laps} × ${fmt(analysis.lapLength / 1000, 2)} km, wysokości: ${analysis.eleOk ? 'tak' : 'brak'}`);
+    $('r-name').value = analysis.name;
+    $('route-dlg').showModal();
+    renderPending();
+  } catch (e) {
+    toast(`Nie wczytano trasy: ${e.message}`, 7000);
+    log(`Plik trasy ${file?.name}: ${e.message}`);
+  }
+}
+
+function pendingData() {
+  const p = pending;
+  if (!p.data && (p.analysis.eleOk || p.eleSamples)) p.data = buildRouteData(p.analysis, { eleSamples: p.eleSamples });
+  return p.data;
+}
+
+function renderPending() {
+  if (!pending) return;
+  const a = pending.analysis;
+  const data = pendingData();
+  const laps = a.closed ? pending.laps : 1;
+  const r = data ? new Route({ ...data, laps }) : null;
+  // Kształt trasy
+  const shape = shapePath(a.lapPoints);
+  $('r-shape').innerHTML = `<path d="${shape.d}"/><circle class="end" cx="${shape.end[0].toFixed(1)}" cy="${shape.end[1].toFixed(1)}" r="4"/>` +
+    `<circle class="start" cx="${shape.start[0].toFixed(1)}" cy="${shape.start[1].toFixed(1)}" r="4"/>`;
+  // Fakty
+  const cell = (label, value, sub = '', cls = '') => `<div class="${cls}"><span class="label">${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  const total = a.lapLength * laps;
+  let html = cell('Dystans', `${fmt(total / 1000, 1)} km`, laps > 1 ? `${lapsText(laps)} × ${fmt(a.lapLength / 1000, 1)} km` : '');
+  html += cell('Rodzaj trasy', a.kind === 'laps' ? `${a.laps} ${plural(a.laps, 'pętla', 'pętle', 'pętli')}` : KINDS[a.kind], a.kind === 'laps' ? 'rozpoznane w pliku' : a.closed ? 'start = meta' : 'meta w innym miejscu');
+  if (data) {
+    const s = data.stats;
+    html += cell('Przewyższenie', `↑ ${fmt(s.gain * laps)} m`, laps > 1 ? `${fmt(s.gain)} m na pętlę` : `${fmt(s.minEle)}–${fmt(s.maxEle)} m n.p.m.`);
+    html += cell('Nachylenie', `do ${fmtGrade(s.maxGrade / 100)}%`, `zjazdy do ${fmt(s.minGrade, 1)}%`);
+    const top = [...data.climbs].sort((x, y) => y.gain - x.gain).slice(0, 3).sort((x, y) => x.start - y.start);
+    html += cell('Podjazdy', data.climbs.length ? String(data.climbs.length) : 'brak',
+      top.map((c) => `km ${fmt(c.start / 1000, 1)}: ${fmt(c.length / 1000, c.length < 10000 ? 1 : 0)} km, śr. ${fmt(c.grade * 100, 1)}%`).join('<br>') || 'bez dłuższych podjazdów');
+  } else {
+    html += cell('Przewyższenie', '—', 'po pobraniu wysokości');
+    html += cell('Podjazdy', '—', 'po pobraniu wysokości');
+  }
+  const corners = data ? data.slow : [];
+  const slowest = corners.reduce((m, c) => (!m || c.vmax < m.vmax ? c : m), null);
+  html += cell('Zakręty do zwolnienia', data ? String(corners.length) : '…', slowest ? `najwolniejszy do ${slowest.vmax} km/h` : data ? 'brak ostrych' : 'po pobraniu wysokości');
+  if (data) html += cell('Wysokości', data.source.ele === 'dem' ? 'z mapy terenu' : 'z pliku', data.source.ele === 'dem' ? ELEVATION_CREDIT : 'oczyszczone z błędów i wygładzone pod trenażer', 'full');
+  $('r-facts').innerHTML = html;
+  // Wysokości z mapy terenu
+  $('r-ele-row').hidden = !!data;
+  if (!data) {
+    $('r-ele-why').textContent = a.eleReason === 'flat' ? 'Wysokości w pliku są wszędzie takie same (puste).' : 'Plik nie ma wysokości.';
+  }
+  // Pętle
+  $('r-laps-row').hidden = !a.closed;
+  $('r-laps').textContent = String(laps);
+  $('r-total').textContent = `${fmt(total / 1000, 1)} km łącznie`;
+  $('r-laps-minus').disabled = laps <= 1;
+  $('r-laps-plus').disabled = laps >= MAX_LAPS;
+  const notes = [...a.warnings];
+  if (data && (data.stats.maxGrade >= MAX_GRADE * 100 - 0.05 || data.stats.minGrade <= -MAX_GRADE * 100 + 0.05)) {
+    notes.push(`Są odcinki bardziej strome niż ${fmt(MAX_GRADE * 100)}% – na trenażerze i w symulacji nachylenie jest ograniczone do ${fmt(MAX_GRADE * 100)}%.`);
+  }
+  $('r-note').textContent = notes.join(' ');
+  $('r-note').hidden = !notes.length;
+  $('r-btn-save').disabled = !data;
+  $('r-btn-save').textContent = rideInProgress() ? 'Zapisz' : 'Zapisz i jedź';
+  requestAnimationFrame(() => {
+    const cv = $('r-profile');
+    if (r) drawFullProfile(cv, r, 0, { preview: true });
+    else {
+      const ctx = cv.getContext('2d');
+      ctx.clearRect(0, 0, cv.width, cv.height);
+    }
+  });
+}
+
+async function downloadElevation() {
+  if (!pending || pending.abort) return;
+  const p = pending;
+  const btn = $('r-btn-ele');
+  const samples = elevationSamples(p.analysis);
+  p.abort = new AbortController();
+  btn.disabled = true;
+  btn.textContent = 'Pobieram… 0%';
+  try {
+    const ele = await fetchElevations(samples, {
+      signal: p.abort.signal,
+      onProgress: (done, all) => { btn.textContent = `Pobieram… ${Math.round((done / all) * 100)}%`; },
+    });
+    if (pending !== p) return;
+    p.eleSamples = samples.map((s, i) => ({ d: s.d, ele: ele[i] }));
+    p.data = null;
+    log(`Wysokości z mapy terenu: ${samples.length} punktów`);
+    renderPending();
+  } catch (e) {
+    if (pending === p && !p.abort.signal.aborted) toast(`Nie pobrano wysokości: ${e.message}`, 6000);
+  } finally {
+    p.abort = null;
+    btn.disabled = false;
+    btn.textContent = 'Pobierz wysokości';
+  }
+}
+
+function savePending() {
+  const p = pending;
+  const data = p && pendingData();
+  if (!data) return;
+  const laps = p.analysis.closed ? p.laps : 1;
+  try {
+    const name = $('r-name').value.replace(/\s+/g, ' ').trim() || p.analysis.name;
+    const { id, replaced } = library.save({ ...data, name: name.slice(0, 80), laps });
+    library.setLaps(id, laps);
+    pending = null;
+    $('route-dlg').close();
+    log(`Zapisano trasę „${name}” (${id})`);
+    if (rideInProgress()) {
+      renderRoutes();
+      toast(`Zapisano „${name}”. Wybierzesz ją po zakończeniu bieżącej jazdy.`, 6000);
+      return;
+    }
+    switchRoute(id);
+    $('menu').close();
+    toast(`${replaced ? 'Zaktualizowano' : 'Gotowe'}: ${name} – ${fmt(route.total / 1000, 1)} km. Naciśnij Start.`, 5000);
+  } catch (e) {
+    toast(e.message, 6000);
+  }
 }
 
 // ---------- Urządzenia ----------
@@ -243,7 +504,8 @@ function render(now, cur) {
   $('a-speed').textContent = session.movingTime > 5 ? fmt(avg * 3.6, 1) : '—';
   $('a-hr').textContent = session.hrTime > 5 ? fmt(session.avgHr) : '—';
   $('a-np').textContent = session.powerTime > 30 ? fmt(session.np) : '—';
-  $('v-lap').textContent = `Pętla ${route.lapIndex(d) + 1}/${route.laps}`;
+  $('v-lap').textContent = route.laps > 1 ? `Pętla ${route.lapIndex(d) + 1}/${route.laps}` : route.name;
+  $('v-lap').classList.toggle('name', route.laps === 1);
 
   if (now - lastDraw > 1000) {
     lastDraw = now;
@@ -292,8 +554,8 @@ function renderStartButton() {
 function onStartButton() {
   if (session.state === 'idle') {
     session.start();
-    log('Start jazdy');
-    toast('Start! Powodzenia w Hamburgu 💪');
+    log(`Start jazdy: ${route.name}`);
+    toast(route.id === DEFAULT_ROUTE ? 'Start! Powodzenia w Hamburgu 💪' : 'Start! Powodzenia 💪');
     requestWakeLock();
   } else if (session.state === 'running') {
     session.pause();
@@ -372,7 +634,7 @@ function showHistory() {
   } else {
     const rows = hist.map((e) => {
       const dt = new Date(e.date);
-      return `<tr><td>${dt.toLocaleDateString('pl-PL')}</td><td>${fmt(e.distance / 1000, 1)}</td><td>${fmtTime(e.movingTime)}</td><td>${fmt(e.avgPower)}</td><td>${fmt(e.np)}</td><td>${e.avgHr ? fmt(e.avgHr) : '—'}</td></tr>`;
+      return `<tr><td>${dt.toLocaleDateString('pl-PL')}${e.route ? `<small class="rt">${esc(e.route)}</small>` : ''}</td><td>${fmt(e.distance / 1000, 1)}</td><td>${fmtTime(e.movingTime)}</td><td>${fmt(e.avgPower)}</td><td>${fmt(e.np)}</td><td>${e.avgHr ? fmt(e.avgHr) : '—'}</td></tr>`;
     }).join('');
     $('sum-body').innerHTML = `<div class="full"><table><tr><th>Data</th><th>km</th><th>Czas</th><th>Śr. W</th><th>NP</th><th>bpm</th></tr>${rows}</table></div>`;
   }
@@ -383,13 +645,14 @@ function showHistory() {
 // ---------- Zapis / wznowienie ----------
 function autosave() {
   if (session.state === 'running' || session.state === 'paused') {
-    save('ride', { session: session.toJSON(), gear, routeName: route.name, at: Date.now() });
+    save('ride', { session: session.toJSON(), gear, routeId: route.id, routeName: route.name, laps: route.laps, at: Date.now() });
   }
 }
 
 function offerResume() {
   const saved = load('ride', null);
-  if (!saved?.session || saved.session.distance < 50 || saved.routeName !== route.name) return;
+  if (!saved?.session || saved.session.distance < 50) return;
+  if (saved.routeId ? saved.routeId !== route.id || (saved.laps && saved.laps !== route.laps) : saved.routeName !== route.name) return;
   $('resume-text').textContent = `Przejechane ${fmt(saved.session.distance / 1000, 2)} km w czasie ${fmtTime(saved.session.movingTime)} ` +
     `(${new Date(saved.at).toLocaleString('pl-PL')}). Wznowić od tego miejsca?`;
   const dlg = $('resume');
@@ -438,7 +701,7 @@ function fillMenu() {
   $('s-diff').value = settings.difficulty;
   $('s-diff-v').textContent = `${settings.difficulty}%`;
   $('s-shift').value = settings.shiftMode;
-  $('m-route').textContent = routeInfoText();
+  renderFullscreen();
   $('m-log').value = getLog();
   renderChips();
 }
@@ -457,7 +720,21 @@ function bindUi() {
   $('btn-start').addEventListener('click', onStartButton);
   $('btn-up').addEventListener('click', () => shift(+1));
   $('btn-down').addEventListener('click', () => shift(-1));
-  $('btn-menu').addEventListener('click', () => { fillMenu(); $('menu').showModal(); });
+  $('btn-menu').addEventListener('click', () => { fillMenu(); $('menu').showModal(); renderRoutes(); });
+  $('btn-full').addEventListener('click', toggleFullscreen);
+  $('m-btn-full').addEventListener('click', toggleFullscreen);
+  $('m-shortcut-url').textContent = shortcutUrl();
+  $('m-btn-shortcut').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(shortcutUrl());
+      toast('Skopiowano link – wklej go w aplikacji Skróty', 4000);
+    } catch {
+      selectText($('m-shortcut-url'));
+      toast('Link zaznaczony – skopiuj go ręcznie', 4000);
+    }
+  });
+  $('m-btn-icon').addEventListener('click', () => window.open('icons/icon-512.png', '_blank'));
+  renderFullscreen();
   $('chip-trainer').addEventListener('click', () => (trainer.state === 'off' ? choose(trainer) : ($('btn-menu').click())));
   $('chip-hrm').addEventListener('click', () => (hrm.state === 'off' ? choose(hrm) : ($('btn-menu').click())));
   $('chip-click').addEventListener('click', () => (click.state === 'off' && !click.renewing ? choose(click) : ($('btn-menu').click())));
@@ -488,28 +765,36 @@ function bindUi() {
     $(id).addEventListener('change', saveSettings);
     $(id).addEventListener('input', () => { if (id === 's-diff') $('s-diff-v').textContent = `${$('s-diff').value}%`; });
   }
+  // Trasy: lista w ustawieniach i wczytywanie plików.
+  $('m-routes').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-act]');
+    const id = btn?.closest('.rc')?.dataset.id;
+    if (!btn || !id) return;
+    if (btn.dataset.act === 'use') {
+      if (switchRoute(id)) toast(`Trasa: ${route.name} – ${fmt(route.total / 1000, 1)} km`, 3500);
+    } else if (btn.dataset.act === 'laps') setRouteLaps(id, Number(btn.dataset.d));
+    else if (btn.dataset.act === 'del') deleteRoute(id, btn);
+  });
   $('m-btn-gpx').addEventListener('click', () => $('f-gpx').click());
   $('f-gpx').addEventListener('change', async (ev) => {
     const file = ev.target.files?.[0];
-    if (!file) return;
-    try {
-      const pts = parseGpx(await file.text());
-      const laps = Math.max(1, Math.min(10, Number($('s-laps').value) || 1));
-      const data = routeFromPoints(pts, { name: file.name.replace(/\.gpx$/i, ''), laps });
-      new Route(data); // walidacja
-      if (!save('route.custom', data)) throw new Error('Za mało miejsca w pamięci przeglądarki');
-      toast('Wczytano trasę – przeładowuję…');
-      setTimeout(() => location.reload(), 800);
-    } catch (e) {
-      toast(`Błąd pliku GPX: ${e.message}`, 6000);
-    } finally {
-      ev.target.value = '';
-    }
+    ev.target.value = '';
+    if (file) await onRouteFile(file);
   });
-  $('m-btn-route-reset').addEventListener('click', () => {
-    remove('route.custom');
-    toast('Przywrócono trasę IRONMAN Hamburg – przeładowuję…');
-    setTimeout(() => location.reload(), 800);
+  $('r-btn-ele').addEventListener('click', downloadElevation);
+  $('r-btn-save').addEventListener('click', savePending);
+  for (const [id, d] of [['r-laps-minus', -1], ['r-laps-plus', 1]]) {
+    $(id).addEventListener('click', () => {
+      if (!pending) return;
+      pending.laps = Math.max(1, Math.min(MAX_LAPS, pending.laps + d));
+      renderPending();
+    });
+  }
+  // Enter w polu nazwy nie zamyka okna (formularz okna dialogowego).
+  $('r-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  $('route-dlg').addEventListener('close', () => {
+    pending?.abort?.abort();
+    pending = null;
   });
   $('m-btn-finish').addEventListener('click', () => {
     if (session.state === 'running' || session.state === 'paused') { $('menu').close(); finishRide(false); }
@@ -542,6 +827,7 @@ function bindUi() {
 
   document.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if (document.querySelector('dialog[open]')) return; // w oknach ustawień klawisze działają normalnie
     if (e.key === '+' || e.key === '=' || e.key === 'ArrowRight') shift(+1);
     else if (e.key === '-' || e.key === 'ArrowLeft') shift(-1);
     else if (e.key === ' ') { e.preventDefault(); onStartButton(); }
@@ -558,12 +844,70 @@ function bindUi() {
 
 function updateBanner() {
   const b = $('banner');
+  const was = !b.hidden;
+  b.classList.remove('info');
   if (!navigator.bluetooth && !settings.demo) {
     b.innerHTML = 'Ta przeglądarka nie obsługuje Bluetooth. Na iPhonie otwórz tę stronę w darmowej aplikacji <b>Bluefy</b> (App Store). Bez sprzętu możesz włączyć <b>tryb demo</b> w ustawieniach (☰).';
     b.hidden = false;
+  } else if (isIos() && navigator.bluetooth && !isStandalone() && !fsActive() && !load('hint.full', false)) {
+    // Jednorazowa podpowiedź: jak ukryć pasek Bluefy i dodać ikonę na ekran początkowy.
+    b.classList.add('info');
+    b.innerHTML = '<span>Bez paska przeglądarki: w Bluefy dotknij <b>☰</b> w prawym dolnym rogu → <b>Pełny ekran</b>. ' +
+      'Ikona na ekranie początkowym: ☰ tutaj → „Jak aplikacja”.</span>' +
+      '<button type="button" class="banner-x" id="banner-x" aria-label="Zamknij podpowiedź">✕</button>';
+    b.hidden = false;
+    $('banner-x').addEventListener('click', () => { save('hint.full', true); updateBanner(); });
   } else {
     b.hidden = true;
   }
+  if (was !== !b.hidden) lastDraw = 0; // zmiana wysokości – narysuj wykresy od nowa
+}
+
+// ---------- Tryb aplikacji: pełny ekran i ikona na ekranie początkowym ----------
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const fsEnabled = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+const fsActive = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+const shortcutUrl = () => `bluefy://open?url=${location.origin}${location.pathname}`;
+
+async function toggleFullscreen() {
+  try {
+    if (fsActive()) {
+      await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      return;
+    }
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!fsEnabled() || !req) throw new Error('pełny ekran nieobsługiwany');
+    await req.call(el, { navigationUI: 'hide' });
+  } catch {
+    toast('Pełny ekran włączysz w menu Bluefy: ☰ w prawym dolnym rogu → Pełny ekran', 6000);
+  }
+}
+
+function renderFullscreen() {
+  const native = isStandalone();
+  $('btn-full').hidden = native || !fsEnabled();
+  $('btn-full').classList.toggle('on', fsActive());
+  $('m-btn-full').hidden = native || !fsEnabled();
+  $('m-btn-full').textContent = fsActive() ? 'Wyłącz' : 'Włącz';
+  $('m-full').textContent = native || fsActive() ? 'włączony' : fsEnabled() ? 'wyłączony' : 'włączasz w menu Bluefy, opis niżej';
+}
+
+function onFullscreenChange() {
+  renderFullscreen();
+  updateBanner();
+  lastDraw = 0;
+}
+document.addEventListener('fullscreenchange', onFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
+function selectText(el) {
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  const s = getSelection();
+  s.removeAllRanges();
+  s.addRange(r);
 }
 
 // ---------- Start aplikacji ----------

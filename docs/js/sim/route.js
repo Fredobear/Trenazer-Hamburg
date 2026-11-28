@@ -3,9 +3,12 @@ import { grades } from './routeMath.js';
 
 export class Route {
   constructor(data) {
+    if (!Array.isArray(data?.ele) || data.ele.length < 2 || !(data.step > 0)) throw new Error('Uszkodzone dane trasy');
     this.data = data;
+    this.id = data.id ?? null;
     this.name = data.name || 'Trasa';
     this.laps = Math.max(1, Math.round(data.laps || 1));
+    this.closed = data.closed ?? this.laps > 1; // pętla: można jechać kilka okrążeń
     this.step = data.step;
     this.ele = Float32Array.from(data.ele);
     this.grade = Float32Array.from(grades(data.ele, data.step));

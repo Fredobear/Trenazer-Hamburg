@@ -1,6 +1,6 @@
 # Trenażer – IRONMAN Hamburg
 
-Darmowy symulator jazdy po trasie rowerowej **IRONMAN Hamburg** dla trenażera **Wahoo KICKR CORE 2** (wersja Zwift Cog & Click), manetek **Zwift Click v2** i pulsometru **Garmin**. Działa w przeglądarce na iPhonie (darmowa aplikacja Bluefy), bez instalowania czegokolwiek z App Store poza nią i bez żadnych opłat.
+Darmowy symulator jazdy po trasie rowerowej **IRONMAN Hamburg** dla trenażera **Wahoo KICKR CORE 2** (wersja Zwift Cog & Click), manetek **Zwift Click v2** i pulsometru **Garmin**. Działa w przeglądarce na iPhonie (darmowa aplikacja Bluefy), bez instalowania czegokolwiek z App Store poza nią i bez żadnych opłat. Oprócz Hamburga pojedziesz po **dowolnej trasie z pliku GPX lub TCX** – aplikacja sama ją rozpozna i przygotuje pod trenażer.
 
 ## Co pokazuje ekran
 
@@ -14,7 +14,12 @@ Darmowy symulator jazdy po trasie rowerowej **IRONMAN Hamburg** dla trenażera *
 ## Jak jeździć (iPhone)
 
 1. Zainstaluj darmową aplikację **Bluefy – Web BLE Browser** z App Store. Safari nie obsługuje Bluetooth na stronach, Bluefy tak.
-2. Otwórz w Bluefy adres aplikacji (GitHub Pages, patrz niżej) i dodaj go do zakładek.
+2. Otwórz w Bluefy adres aplikacji: https://fredobear.github.io/Trenazer-Hamburg/
+   - **Bez paska przeglądarki:** w Bluefy dotknij ☰ w prawym dolnym rogu i wybierz pełny ekran.
+   - **Ikona na ekranie początkowym**, otwierająca trenażer od razu w Bluefy jak zwykłą aplikację: w aplikacji *☰ → Jak aplikacja* jest link do skopiowania i instrukcja. W skrócie:
+     - w aplikacji **Skróty** utwórz skrót z czynnością „Otwórz adresy URL” i adresem `bluefy://open?url=https://fredobear.github.io/Trenazer-Hamburg/`,
+     - dodaj go do ekranu początkowego,
+     - ikonę aplikacji znajdziesz pod `…/Trenazer-Hamburg/icons/icon-512.png`.
 3. Na czas jazdy ustaw w iPhonie *Ustawienia → Ekran i jasność → Autoblokada → Nigdy* i podłącz ładowarkę.
 4. Zamknij Zwift i aplikację Wahoo. Trenażerem może sterować tylko jedna aplikacja naraz.
 5. Połącz sprzęt:
@@ -53,7 +58,30 @@ Wysokości w pliku GPX są zaokrąglone do pełnych metrów, więc profil to śr
 
 Na pętli jest **25 ostrych zakrętów**, wykrytych z kształtu oficjalnego śladu, głównie w mieście. Bezpieczna prędkość wynika z kąta zakrętu: najszerszy łuk na jezdni szerokości 5 m przy przyspieszeniu bocznym 4 m/s². Zakręt 90° to ~30 km/h, 115° ~24 km/h, agrafka 18 km/h. Przed zakrętem aplikacja hamuje (~3 m/s²), a za nim trzeba się rozpędzić jak na prawdziwym rowerze. Przy równej mocy (180–260 W) kosztuje to łącznie 3,5–4,5 minuty na obu pętlach. Mniej, jeśli po zakręcie mocniej przyspieszasz, jak w wyścigu.
 
-Gdy organizator wyda nowszą wersję GPX, wczytaj ją w *Ustawienia → Trasa → Wczytaj*. Plik musi mieć wysokości. Jeśli zawiera obie pętle, aplikacja sama je rozpozna.
+Na trening możesz ustawić **jedną pętlę** (88,5 km) albo więcej: *Ustawienia → Trasa*, przyciski −/+ przy trasie. Gdy organizator wyda nowszą wersję GPX, wczytaj ją jak każdą inną trasę (opis niżej).
+
+## Inne trasy (GPX)
+
+**Skąd wziąć plik:** z serwisu, w którym masz trasę (Garmin Connect, Strava, Komoot, RideWithGPS – zwykle opcja „Eksportuj GPX” / „Pobierz GPX”) albo ze strony organizatora zawodów. Pasuje plik GPX ze śladem (`trk`) albo trasą (`rte`), plik TCX (kurs lub zapis jazdy z Garmina) i zapis Twojej jazdy z zegarka. Plików FIT, KML i spakowanych aplikacja nie czyta, ale powie, co zrobić.
+
+**Jak wczytać na iPhonie:**
+1. Zapisz plik w aplikacji Pliki, np. pobierz go w Safari (trafi do „Pobrane”).
+2. W trenażerze: *☰ → Trasa → Wczytaj plik* i wybierz plik z Plików.
+3. Sprawdź podgląd i naciśnij **Zapisz i jedź**.
+
+**Co aplikacja rozpoznaje i ustawia sama:**
+- **Nazwę** z pliku (można ją zmienić w podglądzie).
+- **Rodzaj trasy:** pętla, kilka pętli zapisanych w pliku, tam i z powrotem albo z punktu A do B. Pętlę możesz przejechać kilka razy, trasę z A do B raz.
+- **Porządek w śladzie:** odrzuca błędne punkty i powtórzenia, a w zapisie jazdy postoje, na których GPS „pływa” w miejscu i dokładałby fałszywe metry i zakręty.
+- **Wysokości:** z pliku – uzupełnia braki, usuwa błędy i wygładza profil, żeby opór na trenażerze zmieniał się płynnie. Gdy pliku brakuje wysokości (albo wszystkie są równe), jednym przyciskiem pobierze je z darmowej mapy terenu (Open-Meteo, model Copernicus DEM 90 m). Wysyłane są tylko współrzędne trasy.
+- **Błędy map terenu:** most nad doliną (mapa pokazuje dno) i tunel (mapa pokazuje zbocze) są usuwane, jeśli ich ściany są nierealnie strome. Prawdziwe doliny i pagórki zostają.
+- **Nachylenie** jak w rzeczywistości, do 20%. Bardziej strome odcinki są ograniczone, a podgląd o tym ostrzega. Lżejsze podjazdy ustawisz suwakiem „Realizm podjazdów”.
+- **Zakręty i nawroty**, przed którymi trzeba zwolnić. Działa to tak samo jak w Hamburgu, a agrafki w górach wymagają zwolnienia do ~16–18 km/h.
+- **Podjazdy:** liczba, a w podglądzie trzy największe z długością i średnim nachyleniem.
+
+Wczytane trasy są na liście w *Ustawienia → Trasa*: wybór („Jedź tą trasą”), liczba pętli i usuwanie (dwa naciśnięcia). Trasy zapisują się w pamięci Bluefy na telefonie, a nie na serwerze. Ponowne wczytanie trasy o tej samej nazwie i długości aktualizuje zapisaną. Trasę zmienisz, gdy nie trwa jazda, czyli po „Zakończ” albo „Wyzeruj”. Zmiana nie rozłącza trenażera, pulsometru ani manetki.
+
+Wysokości pobrane z mapy terenu: model Copernicus DEM GLO-90 (program Copernicus UE) udostępniany przez [Open-Meteo.com](https://open-meteo.com/) na licencji CC BY 4.0.
 
 ## Ustawienia
 
@@ -86,6 +114,10 @@ npm run build:route  # przebudowa profilu z oficjalnego GPX (tools/source/, poza
 - `docs/`: cała aplikacja (statyczna, bez zależności), publikowana przez GitHub Pages.
   - `js/ble/`: Bluetooth (FTMS trenażera, pulsometr, Zwift Click v2),
   - `js/sim/`: fizyka, biegi, sterowanie oporem, trasa, sesja, tryb demo,
+    - `routeFile.js`: odczyt GPX/TCX (bez bibliotek),
+    - `routeImport.js`: rozpoznanie trasy, wysokości z Open-Meteo, budowa profilu,
+    - `routeMath.js`: geometria, pętle, czyszczenie wysokości, zakręty, podjazdy,
+  - `js/routeLibrary.js`: lista tras (wbudowany Hamburg + trasy z plików w localStorage),
   - `js/ui/`: wykresy profilu i formatowanie,
   - `route/hamburg.json`: profil wysokości jednej pętli (co 25 m) i liczba pętli.
 - `tools/`: budowanie profilu trasy i lokalny serwer. Oficjalny plik GPX leży w `tools/source/`, poza repozytorium.

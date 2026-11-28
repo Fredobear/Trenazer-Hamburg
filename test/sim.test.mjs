@@ -7,7 +7,7 @@ import { DemoTrainer } from '../docs/js/sim/demo.js';
 import { TrainerControl, TRAINER_ASSUMED_MASS } from '../docs/js/sim/trainerControl.js';
 import { RideSession } from '../docs/js/sim/session.js';
 import { Route } from '../docs/js/sim/route.js';
-import { parseGpx, routeFromPoints, splitLaps, detectCorners, cornerSpeed } from '../docs/js/sim/routeMath.js';
+import { parseGpx, splitLaps, detectCorners, cornerSpeed } from '../docs/js/sim/routeMath.js';
 
 const P = { ...DEFAULT_PARAMS, riderMass: 75, bikeMass: 9, cda: 0.25 };
 
@@ -146,34 +146,6 @@ test('Zakręty: przy końcu pętli widać zakręt z początku następnej, na mec
   assert.ok(r.speedCap(980) < Infinity);
   assert.equal(r.nextSlow(1800), null); // ostatnia pętla: za metą nie ma zakrętu
   assert.equal(r.speedCap(1960), Infinity);
-});
-
-test('GPX: wczytanie pliku z wysokościami', () => {
-  let pts = '';
-  // ~11,1 m między punktami: 0,3 m w górę na punkt ≈ 2,7% przez pierwszą połowę, potem zjazd.
-  for (let i = 0; i <= 200; i++) pts += `<trkpt lat="${53.5 + i * 0.0001}" lon="10.0"><ele>${(i < 100 ? i * 0.3 : 30 - (i - 100) * 0.2).toFixed(2)}</ele></trkpt>`;
-  const xml = `<?xml version="1.0"?><gpx><trk><trkseg>${pts}</trkseg></trk></gpx>`;
-  const parsed = parseGpx(xml);
-  assert.equal(parsed.length, 201);
-  const route = routeFromPoints(parsed, { name: 'Test', laps: 2 });
-  const r = new Route(route);
-  assert.equal(r.laps, 2);
-  assert.ok(r.lapLength > 2200 && r.lapLength < 2250);
-  assert.ok(r.gradeAt(500) > 0.02);
-  assert.throws(() => routeFromPoints([{ lat: 1, lon: 1, ele: NaN }]));
-});
-
-test('GPX z dwiema identycznymi pętlami: wykrycie i podział', () => {
-  // Pętla ~1,6 km po kwadracie, zapisana dwa razy w jednym śladzie.
-  const loop = [];
-  for (let i = 0; i < 40; i++) loop.push({ lat: 53.5 + (i < 10 ? i : i < 20 ? 10 : i < 30 ? 30 - i : 0) * 0.0004, lon: 10 + (i < 10 ? 0 : i < 20 ? i - 10 : i < 30 ? 10 : 40 - i) * 0.0006, ele: 5 + (i % 20) * 0.2 });
-  const twice = [...loop, ...loop, loop[0]];
-  const s = splitLaps(twice);
-  assert.equal(s.laps, 2);
-  assert.ok(s.lapPoints.length >= 40 && s.lapPoints.length <= 42);
-  const route = routeFromPoints(twice, { laps: 1 });
-  assert.equal(route.laps, 2); // wykryte automatycznie, mimo laps: 1
-  assert.equal(splitLaps(loop.slice(0, 25)).laps, 1); // ślad bez powtórzeń
 });
 
 const OFFICIAL = new URL('../tools/source/IMHH26_Bike_v0.2_2Runden.gpx', import.meta.url);

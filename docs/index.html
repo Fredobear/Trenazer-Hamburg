@@ -6,8 +6,12 @@
   <meta name="theme-color" content="#0b0f14">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Trenażer">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>Trenażer – IRONMAN Hamburg</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f14'/%3E%3Cpath d='M6 46 L22 30 L32 38 L46 20 L58 46 Z' fill='%233ccf73'/%3E%3C/svg%3E">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -20,6 +24,7 @@
       <button class="chip" id="chip-click" data-state="off" title="Połącz manetkę"><span class="dot"></span><span>Manetka</span></button>
     </div>
     <div class="lap" id="v-lap">Pętla 1/2</div>
+    <button class="icon" id="btn-full" aria-label="Pełny ekran" title="Pełny ekran" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button class="icon" id="btn-menu" aria-label="Ustawienia">☰</button>
   </header>
 
@@ -100,10 +105,10 @@
 
       <section>
         <h3>Trasa</h3>
+        <div id="m-routes" class="routes"></div>
         <p class="hint" id="m-route">—</p>
-        <div class="row"><span>Nowszy plik GPX <small>pętle w pliku rozpoznaje sama; liczba obok dotyczy pliku z jedną pętlą</small></span><span class="inline"><input type="number" id="s-laps" min="1" max="10" value="2" title="Ile razy przejechać pętlę z pliku"><small>pętle</small><button type="button" id="m-btn-gpx">Wczytaj</button></span></div>
-        <input type="file" id="f-gpx" accept=".gpx,application/gpx+xml,text/xml" hidden>
-        <div class="row"><span></span><button type="button" id="m-btn-route-reset">Przywróć trasę Hamburg</button></div>
+        <div class="row"><span>Inna trasa z pliku <small>GPX albo TCX – z Garmin Connect, Stravy, Komoota, RideWithGPS lub od organizatora zawodów. Pętle, podjazdy, zakręty i wysokości aplikacja ustawi sama.</small></span><button type="button" id="m-btn-gpx">Wczytaj plik</button></div>
+        <input type="file" id="f-gpx" hidden>
       </section>
 
       <section>
@@ -114,11 +119,41 @@
         <p class="hint">Ekran ma być stale włączony: w iPhonie ustaw Ustawienia → Ekran i jasność → Autoblokada → Nigdy (na czas jazdy).</p>
       </section>
 
+      <section id="m-app">
+        <h3>Jak aplikacja – bez paska przeglądarki</h3>
+        <div class="row"><span>Pełny ekran <small id="m-full">—</small></span><button type="button" id="m-btn-full">Włącz</button></div>
+        <p class="hint" id="m-full-hint">W Bluefy dotknij <b>☰</b> w prawym dolnym rogu i wybierz tryb pełnoekranowy (<b>Pełny ekran / Full screen</b>). Pasek przeglądarki zniknie i zostanie sama aplikacja.</p>
+        <div class="row"><span>Ikona na ekranie początkowym <small>otwiera trenażer od razu w Bluefy, jak zwykłą aplikację</small></span><button type="button" id="m-btn-shortcut">Kopiuj link</button></div>
+        <ol class="hint steps">
+          <li>Dotknij „Kopiuj link”: <span class="link" id="m-shortcut-url">bluefy://open?url=…</span></li>
+          <li>Otwórz aplikację <b>Skróty</b> → <b>+</b> → <b>Dodaj czynność</b> → <b>Otwórz adresy URL</b> i wklej link w polu adresu.</li>
+          <li>Dotknij nazwy skrótu u góry → <b>Zmień nazwę</b> na „Trenażer”, potem znów nazwa → <b>Dodaj do ekranu początkowego</b>.</li>
+          <li>Ikona (opcjonalnie): przy dodawaniu dotknij ikony → <b>Wybierz zdjęcie</b>. Obrazek zapiszesz przyciskiem niżej (w Safari: przytrzymaj obrazek → Dodaj do Zdjęć).</li>
+        </ol>
+        <div class="row"><span>Ikona aplikacji</span><button type="button" id="m-btn-icon">Pokaż ikonę</button></div>
+      </section>
+
       <section>
         <h3>Diagnostyka</h3>
         <textarea id="m-log" readonly rows="8"></textarea>
         <div class="row"><span><small id="m-diag">—</small></span><button type="button" id="m-btn-copy">Kopiuj dziennik</button></div>
       </section>
+    </form>
+  </dialog>
+
+  <dialog id="route-dlg">
+    <form method="dialog" class="sheet">
+      <header class="sheet-head"><h2>Nowa trasa</h2><button class="icon" value="cancel" aria-label="Zamknij">✕</button></header>
+      <label class="row"><span>Nazwa</span><input type="text" id="r-name" maxlength="80" autocomplete="off" enterkeyhint="done"></label>
+      <div class="r-pics">
+        <svg id="r-shape" viewBox="0 0 100 100" role="img" aria-label="Kształt trasy: zielona kropka to start"></svg>
+        <canvas id="r-profile" aria-label="Profil wysokości trasy"></canvas>
+      </div>
+      <div class="row" id="r-ele-row" hidden><span><span id="r-ele-why">Plik nie ma wysokości.</span> <small>Pobiorę je z darmowej mapy terenu (Open-Meteo, model Copernicus). Wysyłane są tylko współrzędne trasy.</small></span><button type="button" id="r-btn-ele">Pobierz wysokości</button></div>
+      <div id="r-facts" class="sum facts"></div>
+      <div class="row" id="r-laps-row"><span>Liczba pętli <small id="r-total">—</small></span><span class="stepper"><button type="button" id="r-laps-minus" aria-label="Mniej pętli">−</button><b id="r-laps">1</b><button type="button" id="r-laps-plus" aria-label="Więcej pętli">+</button></span></div>
+      <p class="hint warn" id="r-note" hidden></p>
+      <div class="row end"><button value="cancel">Anuluj</button><button type="button" id="r-btn-save" class="primary">Zapisz i jedź</button></div>
     </form>
   </dialog>
 

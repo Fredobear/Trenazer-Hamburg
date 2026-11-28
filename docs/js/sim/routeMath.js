@@ -102,8 +102,11 @@ export function gaussian(arr, sigmaPts) {
   return out;
 }
 
+/** Ograniczenie nachylenia trasy (ułamek): ścianki do 20% jak w realu; resztę ogranicza sam trenażer. */
+export const MAX_GRADE = 0.20;
+
 /** Nachylenia (ułamek, 0.05 = 5%) z różnicy wysokości na odcinku ±halfWinM. */
-export function grades(ele, step, halfWinM = 50, maxAbs = 0.15) {
+export function grades(ele, step, halfWinM = 50, maxAbs = MAX_GRADE) {
   const h = Math.max(1, Math.round(halfWinM / step));
   const out = new Array(ele.length);
   for (let i = 0; i < ele.length; i++) {
@@ -114,11 +117,91 @@ export function grades(ele, step, halfWinM = 50, maxAbs = 0.15) {
   return out;
 }
 
-/** Pełny proces: surowe wysokości → wygładzony profil. */
-export function cleanElevation(raw, step) {
+/** Otwarcie morfologiczne – ścina wąskie „garby” (np. tunel albo las w modelu terenu). */
+export function openBumps(arr, halfWinPts) {
+  return minMaxFilter(minMaxFilter(arr, halfWinPts, false), halfWinPts, true);
+}
+
+/** Przyjmuje poprawkę `cand` tylko w miejscach, gdzie ściany są nierealnie strome (> steep na 50 m). */
+function acceptSteep(base, cand, step, steep) {
+  const out = base.slice();
+  const k = Math.max(1, Math.round(50 / step));
+  for (let i = 0; i < base.length;) {
+    if (Math.abs(cand[i] - base[i]) < 0.3) { i++; continue; }
+    let j = i;
+    while (j + 1 < base.length && Math.abs(cand[j + 1] - base[j + 1]) >= 0.3) j++;
+    let maxG = 0;
+    for (let a = Math.max(0, i - k); a + k <= Math.min(base.length - 1, j + k); a++) {
+      maxG = Math.max(maxG, Math.abs(base[a + k] - base[a]) / (k * step));
+    }
+    if (maxG > steep) for (let x = i; x <= j; x++) out[x] = cand[x];
+    i = j + 1;
+  }
+  return out;
+}
+
+/**
+ * Artefakty wysokości z map terenu: wąski „dołek” (most nad doliną albo wodą – mapa pokazuje dno)
+ * i wąski „garb” (tunel, las). Usuwane tylko tam, gdzie ściany są nierealnie strome; prawdziwe
+ * doliny i pagórki o drogowych nachyleniach zostają bez zmian.
+ */
+export function removeArtifacts(arr, step, { halfWinM = 125, steep = 0.12 } = {}) {
+  const h = Math.max(1, Math.round(halfWinM / step));
+  const filled = acceptSteep(arr, closeDips(arr, h), step, steep);
+  return acceptSteep(filled, openBumps(filled, h), step, steep);
+}
+
+/**
+ * Pełny proces: surowe wysokości → wygładzony profil.
+ * artifacts: 'dips' – wypełnia każdy wąski dołek (płaski Hamburg), 'steep' – tylko nierealnie strome
+ * dołki i garby (dowolne trasy, także górskie).
+ */
+export function cleanElevation(raw, step, { artifacts = 'dips' } = {}) {
   const med = median(raw, Math.max(3, (Math.round(150 / step) | 1)));
-  const closed = closeDips(med, Math.max(1, Math.round(125 / step)));
-  return gaussian(closed, 40 / step);
+  const h = Math.max(1, Math.round(125 / step));
+  const fixed = artifacts === 'steep' ? removeArtifacts(med, step) : closeDips(med, h);
+  return gaussian(fixed, 40 / step);
+}
+
+/** Pętla: koniec na tej samej wysokości co start (różnica, np. dryf barometru, rozłożona równo). */
+export function closeLoop(ele) {
+  const n = ele.length;
+  if (n < 2) return ele.slice();
+  const diff = ele[0] - ele[n - 1];
+  return ele.map((e, i) => e + (diff * i) / (n - 1));
+}
+
+/**
+ * Podjazdy: odcinki o nachyleniu ≥ minGrade, sklejane przez krótkie wypłaszczenia (do mergeM,
+ * spadek ≤ maxDipM), zostają te o długości ≥ minLen, średnio ≥ minAvg i „punktach” (m × %) ≥ minScore.
+ * Zwraca [{ start, length, gain, grade }] (metry, ułamek).
+ */
+export function findClimbs(ele, step, { minGrade = 0.02, mergeM = 150, maxDipM = 5, minLen = 300, minAvg = 0.03, minScore = 1000 } = {}) {
+  const g = grades(ele, step);
+  const segs = [];
+  let s = -1;
+  for (let i = 0; i <= g.length; i++) {
+    const up = i < g.length && g[i] >= minGrade;
+    if (up && s < 0) s = i;
+    else if (!up && s >= 0) { segs.push([s, i - 1]); s = -1; }
+  }
+  const merged = [];
+  for (const seg of segs) {
+    const last = merged[merged.length - 1];
+    if (last && (seg[0] - last[1]) * step <= mergeM) {
+      let low = Infinity;
+      for (let k = last[1]; k <= seg[0]; k++) low = Math.min(low, ele[k]);
+      if (ele[last[1]] - low <= maxDipM) { last[1] = seg[1]; continue; }
+    }
+    merged.push([...seg]);
+  }
+  return merged
+    .map(([a, b]) => {
+      const length = (b - a) * step;
+      const gain = ele[b] - ele[a];
+      return { start: Math.round(a * step), length: Math.round(length), gain: Math.round(gain), grade: length > 0 ? Math.round((gain / length) * 1000) / 1000 : 0 };
+    })
+    .filter((c) => c.length >= minLen && c.grade >= minAvg && c.length * c.grade * 100 >= minScore);
 }
 
 /** Statystyki profilu. */
@@ -140,50 +223,67 @@ export function profileStats(ele, step) {
   };
 }
 
-/** Parsowanie GPX (trkpt/rtept) bez zależności – działa na tekście XML. */
-export function parseGpx(xml) {
-  const pts = [];
-  const re = /<(trkpt|rtept)\b([^>]*)>([\s\S]*?)<\/\1>|<(trkpt|rtept)\b([^>]*)\/>/g;
-  let m;
-  while ((m = re.exec(xml))) {
-    const attrs = m[2] ?? m[5] ?? '';
-    const body = m[3] ?? '';
-    const lat = parseFloat((attrs.match(/lat\s*=\s*"([^"]+)"/) || [])[1]);
-    const lon = parseFloat((attrs.match(/lon\s*=\s*"([^"]+)"/) || [])[1]);
-    const eleM = body.match(/<ele>([^<]+)<\/ele>/);
-    if (Number.isFinite(lat) && Number.isFinite(lon)) {
-      pts.push({ lat, lon, ele: eleM ? parseFloat(eleM[1]) : NaN });
-    }
+// Odczyt plików GPX/TCX jest w routeFile.js; tu zgodność wstecz dla tools/build-route.mjs.
+export { parseGpx } from './routeFile.js';
+
+/** Punkt na śladzie w odległości d [m] od jego początku (interpolacja; cum = cumulative(points)). */
+export function pointAt(points, cum, d) {
+  let lo = 0, hi = cum.length - 1;
+  if (d <= 0) return points[0];
+  if (d >= cum[hi]) return points[hi];
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= d) lo = mid; else hi = mid;
   }
-  return pts;
+  const t = cum[hi] > cum[lo] ? (d - cum[lo]) / (cum[hi] - cum[lo]) : 0;
+  const a = points[lo], b = points[hi];
+  return { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t };
 }
 
 /**
- * Wykrywa ślad złożony z kilku identycznych pętli (np. oficjalny GPX z 2 rundami):
- * zwraca punkty pierwszej pętli i liczbę pętli. Gdy pętle się nie powtarzają – cały ślad, laps = 1.
+ * Wykrywa ślad złożony z kilku pętli (np. oficjalny GPX z 2 rundami, zapis jazdy na rundach):
+ * zwraca punkty pierwszej pętli i liczbę pętli. Pętla = powrót w pobliże startu (≤ tolM), kolejne
+ * okrążenia o podobnej długości i tym samym przebiegu. Inaczej cały ślad i laps = 1.
  */
-export function splitLaps(points, { tolM = 30 } = {}) {
+export function splitLaps(points, { tolM = 40, awayM = 300, lenTol = 0.03, pathTolM = 150 } = {}) {
   const pts = points.filter((p, i, a) => i === 0 || p.lat !== a[i - 1].lat || p.lon !== a[i - 1].lon);
+  const single = { lapPoints: pts, laps: 1 };
+  if (pts.length < 10) return single;
   const cum = cumulative(pts);
   const total = cum[cum.length - 1];
   const s = pts[0];
-  let best = { d: Infinity, i: -1 };
-  for (let i = 0; i < pts.length; i++) {
-    if (cum[i] < 0.3 * total || cum[i] > 0.7 * total) continue;
-    const d = haversine(s.lat, s.lon, pts[i].lat, pts[i].lon);
-    if (d < best.d) best = { d, i };
+  const dist = pts.map((p) => haversine(s.lat, s.lon, p.lat, p.lon));
+  // Przejazdy obok startu: najbliższy punkt każdego powrotu po oddaleniu się o ponad awayM.
+  const cuts = [0];
+  let away = false, bi = -1;
+  for (let i = 1; i < pts.length; i++) {
+    const d = dist[i];
+    if (!away) { if (d > awayM) away = true; continue; }
+    if (d <= tolM) { if (bi < 0 || d < dist[bi]) bi = i; } else if (bi >= 0) { cuts.push(bi); bi = -1; away = d > awayM; }
   }
-  if (best.i < 0 || best.d > tolM) return { lapPoints: pts, laps: 1 };
-  const L1 = cum[best.i];
-  const laps = Math.round(total / L1);
-  if (laps < 2 || Math.abs(total - laps * L1) > 200) return { lapPoints: pts, laps: 1 };
-  // Sprawdź, czy kolejna pętla biegnie tym samym śladem.
-  let j = best.i;
-  for (let i = 0; i <= best.i; i += Math.max(1, Math.floor(best.i / 50))) {
-    while (j < pts.length - 1 && cum[j] - L1 < cum[i]) j++;
-    if (haversine(pts[i].lat, pts[i].lon, pts[j].lat, pts[j].lon) > 150) return { lapPoints: pts, laps: 1 };
+  if (bi >= 0) cuts.push(bi);
+  if (cuts.length < 2) return single;
+  const segs = [];
+  for (let k = 0; k + 1 < cuts.length; k++) segs.push([cuts[k], cuts[k + 1]]);
+  const L1 = cum[segs[0][1]];
+  const okLen = (len) => Math.abs(len - L1) <= Math.max(300, lenTol * L1);
+  const last = cuts[cuts.length - 1];
+  const tail = total - cum[last];
+  if (tail > Math.max(150, 0.01 * L1)) {
+    if (!okLen(tail)) return single; // na końcu dojazd do mety spoza pętli – to nie same pętle
+    segs.push([last, pts.length - 1]); // ostatnia runda kończy się tuż przed startem
   }
-  return { lapPoints: pts.slice(0, best.i + 1), laps };
+  if (segs.length < 2 || segs.some(([a, b]) => !okLen(cum[b] - cum[a]))) return single;
+  for (let k = 1; k < segs.length; k++) {
+    const [a, b] = segs[k];
+    const len = cum[b] - cum[a];
+    for (let f = 0.02; f < 0.99; f += 0.02) {
+      const p = pointAt(pts, cum, f * L1);
+      const q = pointAt(pts, cum, cum[a] + f * len);
+      if (haversine(p.lat, p.lon, q.lat, q.lon) > pathTolM) return single;
+    }
+  }
+  return { lapPoints: pts.slice(0, segs[0][1] + 1), laps: segs.length };
 }
 
 const DEG = Math.PI / 180;
@@ -233,26 +333,4 @@ export function detectCorners(points, { step = 5, nearM = 10, farM = 40, minDeg 
   return found
     .map((f) => ({ d: Math.round(f.d), vmax: Math.round(cornerSpeed(f.deg)), deg: Math.round(f.deg) }))
     .filter((c) => c.vmax < maxKmh);
-}
-
-/**
- * Zamienia punkty GPX na obiekt trasy używany przez aplikację (wymaga wysokości w pliku).
- * Jeśli plik zawiera kilka identycznych pętli, zostaje jedna i ich liczba; inaczej `laps` z argumentu.
- */
-export function routeFromPoints(points, { name = 'Własna trasa', laps = 1, step = 25 } = {}) {
-  const withEle = points.filter((p) => Number.isFinite(p.ele));
-  if (withEle.length < 10) throw new Error('Plik GPX nie zawiera wysokości (ele) albo ma za mało punktów.');
-  const split = splitLaps(withEle);
-  const lapCount = split.laps > 1 ? split.laps : laps;
-  const { points: rs, total, step: st } = resampleTrack(split.lapPoints, step, { exact: true });
-  const ele = cleanElevation(rs.map((p) => p.ele), st);
-  return {
-    name,
-    laps: lapCount,
-    step: st,
-    lapLength: Math.round(total),
-    ele: ele.map((e) => Math.round(e * 10) / 10),
-    slow: detectCorners(split.lapPoints),
-    stats: profileStats(ele, st),
-  };
 }

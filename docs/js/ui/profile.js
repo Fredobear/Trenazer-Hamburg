@@ -23,11 +23,11 @@ function prepare(canvas) {
   return { ctx, w, h };
 }
 
-/** Cała trasa (obie pętle) z pozycją zawodnika. */
-export function drawFullProfile(canvas, route, d) {
+/** Cała trasa (wszystkie pętle) z pozycją zawodnika; preview: podgląd bez zawodnika, z wysokościami. */
+export function drawFullProfile(canvas, route, d, { preview = false } = {}) {
   const { ctx, w, h } = prepare(canvas);
   if (w < 10 || h < 10) return;
-  const pad = { l: 2, r: 2, t: 8, b: 14 };
+  const pad = { l: 2, r: 2, t: preview ? 16 : 8, b: 14 };
   const minE = route.minEle - 2;
   const maxE = Math.max(route.maxEle + 3, minE + 15);
   const iw = w - pad.l - pad.r;
@@ -49,15 +49,22 @@ export function drawFullProfile(canvas, route, d) {
     ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, h - pad.b); ctx.stroke();
   }
   ctx.setLineDash([]);
-  const mx = X(Math.min(d, route.total));
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(mx, pad.t - 4); ctx.lineTo(mx, h - pad.b); ctx.stroke();
-  ctx.lineWidth = 1;
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(mx, Y(route.eleAt(d)), 4, 0, Math.PI * 2); ctx.fill();
+  if (!preview) {
+    const mx = X(Math.min(d, route.total));
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(mx, pad.t - 4); ctx.lineTo(mx, h - pad.b); ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(mx, Y(route.eleAt(d)), 4, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.fillStyle = '#8b96a5';
   ctx.font = '10px -apple-system, system-ui, sans-serif';
+  if (preview) {
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${fmt(route.minEle)}–${fmt(route.maxEle)} m n.p.m.`, pad.l + 2, 2);
+  }
   ctx.textBaseline = 'bottom';
   ctx.textAlign = 'left';
   ctx.fillText('0 km', pad.l, h);
