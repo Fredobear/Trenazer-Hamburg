@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0b0f14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Trenażer – IRONMAN Hamburg</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f14'/%3E%3Cpath d='M6 46 L22 30 L32 38 L46 20 L58 46 Z' fill='%233ccf73'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="banner" class="banner" hidden></div>
+
+  <header class="topbar">
+    <div class="chips">
+      <button class="chip" id="chip-trainer" data-state="off" title="Połącz trenażer"><span class="dot"></span><span>Trenażer</span></button>
+      <button class="chip" id="chip-hrm" data-state="off" title="Połącz pulsometr"><span class="dot"></span><span>Tętno</span></button>
+      <button class="chip" id="chip-click" data-state="off" title="Połącz manetkę"><span class="dot"></span><span>Manetka</span></button>
+    </div>
+    <div class="lap" id="v-lap">Pętla 1/2</div>
+    <button class="icon" id="btn-menu" aria-label="Ustawienia">☰</button>
+  </header>
+
+  <main class="dash">
+    <section class="hero">
+      <div class="tile grade" id="tile-grade">
+        <div class="label">Nachylenie</div>
+        <div class="value"><span id="v-grade">0,0</span><span class="unit">%</span></div>
+        <div class="sub" id="v-grade-sub">płasko</div>
+      </div>
+      <div class="tile speed">
+        <div class="label">Prędkość</div>
+        <div class="value"><span id="v-speed">0,0</span><span class="unit">km/h</span></div>
+        <div class="sub">śr. <b id="v-speed-avg">—</b> km/h</div>
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="tile"><div class="label">Moc 3 s</div><div class="value"><span id="v-power">—</span><span class="unit">W</span></div></div>
+      <div class="tile"><div class="label">Tętno</div><div class="value"><span id="v-hr">—</span><span class="unit">bpm</span></div></div>
+      <div class="tile"><div class="label">Kadencja</div><div class="value"><span id="v-cad">—</span><span class="unit">rpm</span></div></div>
+      <div class="tile gear"><div class="label">Bieg</div><div class="value"><span id="v-gear">12</span><span class="unit">/24</span></div></div>
+      <div class="tile"><div class="label">Dystans</div><div class="value"><span id="v-dist">0,00</span><span class="unit">km</span></div><div class="sub">do mety <b id="v-togo">—</b></div></div>
+      <div class="tile"><div class="label">Czas</div><div class="value"><span id="v-time">0:00:00</span></div><div class="sub">meta ~<b id="v-eta">—</b></div></div>
+    </section>
+
+    <section class="avgs">
+      <div><span class="label">Śr. moc</span><b id="a-power">—</b><small>W</small></div>
+      <div><span class="label">Śr. prędkość</span><b id="a-speed">—</b><small>km/h</small></div>
+      <div><span class="label">Śr. tętno</span><b id="a-hr">—</b><small>bpm</small></div>
+      <div><span class="label">NP</span><b id="a-np">—</b><small>W</small></div>
+    </section>
+
+    <section class="charts">
+      <canvas id="c-ahead" aria-label="Najbliższe kilometry"></canvas>
+      <canvas id="c-profile" aria-label="Profil całej trasy"></canvas>
+    </section>
+  </main>
+
+  <footer class="controls">
+    <button id="btn-down" class="gearbtn" aria-label="Lżejszy bieg">−</button>
+    <button id="btn-start" class="primary">Start</button>
+    <button id="btn-up" class="gearbtn" aria-label="Cięższy bieg">+</button>
+  </footer>
+
+  <dialog id="menu">
+    <form method="dialog" class="sheet">
+      <header class="sheet-head"><h2>Ustawienia</h2><button class="icon" value="close" aria-label="Zamknij">✕</button></header>
+
+      <section>
+        <h3>Sprzęt</h3>
+        <div class="row"><span>Trenażer <small id="m-trainer">—</small></span><button type="button" id="m-btn-trainer">Połącz</button></div>
+        <div class="row"><span>Pulsometr <small id="m-hrm">—</small></span><button type="button" id="m-btn-hrm">Połącz</button></div>
+        <div class="row"><span>Manetka Zwift Click <small id="m-click">—</small></span><button type="button" id="m-btn-click">Połącz</button></div>
+        <p class="hint">Manetka: wybierz <b>prawy</b> kontroler (z przyciskiem +). „+” = cięższy bieg, „B” = lżejszy. Nie aktualizuj firmware manetek w aplikacji Zwift.</p>
+        <label class="row"><span>Tryb demo (bez sprzętu)</span><input type="checkbox" id="s-demo"></label>
+      </section>
+
+      <section>
+        <h3>Zawodnik</h3>
+        <label class="row"><span>Masa ciała</span><span><input type="number" id="s-rider" min="35" max="160" step="0.5" inputmode="decimal"> kg</span></label>
+        <label class="row"><span>Masa roweru</span><span><input type="number" id="s-bike" min="5" max="25" step="0.1" inputmode="decimal"> kg</span></label>
+        <label class="row"><span>Pozycja</span>
+          <select id="s-position">
+            <option value="tt">Czasowa – lemondka (CdA 0,25)</option>
+            <option value="drops">Szosowa – dolny chwyt (CdA 0,30)</option>
+            <option value="hoods">Szosowa – klamki (CdA 0,36)</option>
+          </select>
+        </label>
+        <label class="row"><span>Realizm podjazdów <small id="s-diff-v">100%</small></span><input type="range" id="s-diff" min="30" max="100" step="5"></label>
+      </section>
+
+      <section>
+        <h3>Trasa</h3>
+        <p class="hint" id="m-route">—</p>
+        <div class="row"><span>Nowszy plik GPX <small>pętle w pliku rozpoznaje sama; liczba obok dotyczy pliku z jedną pętlą</small></span><span class="inline"><input type="number" id="s-laps" min="1" max="10" value="2" title="Ile razy przejechać pętlę z pliku"><small>pętle</small><button type="button" id="m-btn-gpx">Wczytaj</button></span></div>
+        <input type="file" id="f-gpx" accept=".gpx,application/gpx+xml,text/xml" hidden>
+        <div class="row"><span></span><button type="button" id="m-btn-route-reset">Przywróć trasę Hamburg</button></div>
+      </section>
+
+      <section>
+        <h3>Jazda</h3>
+        <div class="row"><span>Zakończ i pokaż podsumowanie</span><button type="button" id="m-btn-finish">Zakończ</button></div>
+        <div class="row"><span>Zacznij od nowa (km 0)</span><button type="button" id="m-btn-reset" class="danger">Wyzeruj</button></div>
+        <div class="row"><span>Poprzednie jazdy</span><button type="button" id="m-btn-history">Pokaż</button></div>
+        <p class="hint">Ekran ma być stale włączony: w iPhonie ustaw Ustawienia → Ekran i jasność → Autoblokada → Nigdy (na czas jazdy).</p>
+      </section>
+
+      <section>
+        <h3>Diagnostyka</h3>
+        <textarea id="m-log" readonly rows="8"></textarea>
+        <div class="row"><span><small id="m-diag">—</small></span><button type="button" id="m-btn-copy">Kopiuj dziennik</button></div>
+      </section>
+    </form>
+  </dialog>
+
+  <dialog id="summary">
+    <form method="dialog" class="sheet">
+      <header class="sheet-head"><h2 id="sum-title">Podsumowanie</h2><button class="icon" value="close" aria-label="Zamknij">✕</button></header>
+      <div id="sum-body" class="sum"></div>
+      <div class="row end"><button value="close" class="primary">OK</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="resume">
+    <form method="dialog" class="sheet small">
+      <h2>Niedokończona jazda</h2>
+      <p id="resume-text"></p>
+      <div class="row end"><button value="discard">Zacznij od nowa</button><button value="resume" class="primary">Wznów</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

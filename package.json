@@ -1,0 +1,12 @@
+{
+  "name": "trenazer-hamburg",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Darmowy symulator jazdy na trenażerze po trasie rowerowej IRONMAN Hamburg (aplikacja webowa, Bluetooth).",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "serve": "node tools/serve.mjs",
+    "build:route": "node tools/build-route.mjs tools/source/IMHH26_Bike_v0.2_2Runden.gpx"
+  }
+}

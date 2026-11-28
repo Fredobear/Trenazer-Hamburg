@@ -1,0 +1,5 @@
+node_modules/
+tools/.cache/
+tools/source/
+.claude/settings.local.json
+*.log

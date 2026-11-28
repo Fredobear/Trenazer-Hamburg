@@ -1,0 +1,118 @@
+// Wspólna obsługa urządzenia Bluetooth: wybór, połączenie, automatyczne ponawianie.
+import { log } from '../util/log.js';
+
+export class BleDevice extends EventTarget {
+  constructor(label) {
+    super();
+    this.label = label;
+    this.device = null;
+    this.state = 'off'; // off | connecting | on
+    this.userDisconnect = false;
+    this.silentReconnect = false;
+    this.reconnectTimer = null;
+    this.backoff = 1500;
+    this._listeners = [];
+    this._onDisc = () => this.handleDisconnect();
+  }
+
+  get name() { return this.device?.name || ''; }
+  get connected() { return this.state === 'on'; }
+
+  setState(s) {
+    if (this.state === s) return;
+    this.state = s;
+    this.dispatchEvent(new CustomEvent('state', { detail: s }));
+  }
+
+  /** Opcje navigator.bluetooth.requestDevice – w klasach pochodnych. */
+  requestOptions() { throw new Error('requestOptions() nie zaimplementowane'); }
+
+  /** Konfiguracja usług po połączeniu – w klasach pochodnych. */
+  async setup(_server) { throw new Error('setup() nie zaimplementowane'); }
+
+  /** Wywoływać tylko z kliknięcia (wymóg przeglądarki). */
+  async choose() {
+    if (!navigator.bluetooth) throw new Error('Ta przeglądarka nie obsługuje Bluetooth');
+    const device = await navigator.bluetooth.requestDevice(this.requestOptions());
+    this.attach(device);
+    await this.connect();
+  }
+
+  attach(device) {
+    if (this.device === device) return;
+    if (this.device) {
+      try { this.device.removeEventListener('gattserverdisconnected', this._onDisc); } catch { /* ignoruj */ }
+    }
+    this.device = device;
+    device.addEventListener('gattserverdisconnected', this._onDisc);
+  }
+
+  listen(ch, fn) {
+    const h = (e) => fn(e.target.value);
+    ch.addEventListener('characteristicvaluechanged', h);
+    this._listeners.push([ch, h]);
+  }
+
+  clearListeners() {
+    for (const [ch, h] of this._listeners) {
+      try { ch.removeEventListener('characteristicvaluechanged', h); } catch { /* ignoruj */ }
+    }
+    this._listeners = [];
+  }
+
+  async connect() {
+    if (!this.device || this.state === 'connecting') return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.userDisconnect = false;
+    this.setState('connecting');
+    try {
+      const server = this.device.gatt.connected ? this.device.gatt : await this.device.gatt.connect();
+      this.clearListeners();
+      await this.setup(server);
+      this.backoff = 1500;
+      this.setState('on');
+      if (!this.silentReconnect) log(`${this.label}: połączono (${this.name || 'bez nazwy'})`);
+      this.silentReconnect = false;
+      this.afterConnect();
+    } catch (e) {
+      log(`${this.label}: błąd połączenia – ${e?.message || e}`);
+      try { this.device.gatt.disconnect(); } catch { /* ignoruj */ }
+      this.setState('off');
+      this.scheduleReconnect();
+    }
+  }
+
+  afterConnect() { /* opcjonalnie w klasach pochodnych */ }
+  onLost() { /* opcjonalnie w klasach pochodnych */ }
+
+  handleDisconnect() {
+    this.clearListeners();
+    this.onLost();
+    this.setState('off');
+    if (this.userDisconnect) {
+      log(`${this.label}: rozłączono`);
+      return;
+    }
+    if (!this.silentReconnect) log(`${this.label}: utracono połączenie – ponawiam`);
+    this.scheduleReconnect(this.silentReconnect ? 300 : undefined);
+  }
+
+  scheduleReconnect(delay) {
+    if (this.userDisconnect || !this.device || this.reconnectTimer) return;
+    const d = delay ?? this.backoff;
+    this.backoff = Math.min(10000, this.backoff * 1.5);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, d);
+  }
+
+  disconnect() {
+    this.userDisconnect = true;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    try { this.device?.gatt.disconnect(); } catch { /* ignoruj */ }
+    this.setState('off');
+  }
+}
