@@ -21,7 +21,7 @@
     <div class="chips">
       <button class="chip" id="chip-trainer" data-state="off" title="Połącz trenażer"><span class="dot"></span><span>Trenażer</span></button>
       <button class="chip" id="chip-hrm" data-state="off" title="Połącz pulsometr"><span class="dot"></span><span>Tętno</span></button>
-      <button class="chip" id="chip-click" data-state="off" title="Połącz manetkę"><span class="dot"></span><span>Manetka</span></button>
+      <button class="chip" id="chip-click" title="Połącz manetki"><span class="dots"><span class="dot" id="dot-click-0" data-state="off"></span><span class="dot" id="dot-click-1" data-state="off"></span></span><span>Manetki</span></button>
     </div>
     <div class="lap" id="v-lap">Pętla 1/2</div>
     <button class="icon" id="btn-full" aria-label="Pełny ekran" title="Pełny ekran" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
@@ -78,14 +78,16 @@
         <h3>Sprzęt</h3>
         <div class="row"><span>Trenażer <small id="m-trainer">—</small></span><button type="button" id="m-btn-trainer">Połącz</button></div>
         <div class="row"><span>Pulsometr <small id="m-hrm">—</small></span><button type="button" id="m-btn-hrm">Połącz</button></div>
-        <div class="row"><span>Manetka Zwift Click <small id="m-click">—</small></span><button type="button" id="m-btn-click">Połącz</button></div>
-        <p class="hint">Manetka: wybierz <b>prawy</b> kontroler „Zwift Click” (z przyciskiem +), nie trenażer. „+” = cięższy bieg, „B” = lżejszy. Nie aktualizuj firmware manetek w aplikacji Zwift.</p>
+        <div class="row"><span><span id="m-click-0-title">Manetka 1</span> <small id="m-click-0">—</small></span><button type="button" id="m-btn-click-0">Połącz</button></div>
+        <div class="row"><span><span id="m-click-1-title">Manetka 2</span> <small id="m-click-1">—</small></span><button type="button" id="m-btn-click-1">Połącz</button></div>
+        <p class="hint">Manetki łączysz osobno, jedną po drugiej. Przed wyborem naciśnij przycisk na manetce, żeby się obudziła (obie nazywają się „Zwift Click”), i nie wybieraj trenażera. Prawa: „+” = cięższy bieg, „B” = lżejszy; lewa: „−” = lżejszy. Lewa bez odblokowania w aplikacji Zwift co minutę na 1–2 s się restartuje – aplikacja robi to sama, gdy nie naciskasz przycisków. Nie aktualizuj firmware manetek w aplikacji Zwift.</p>
         <label class="row"><span>Zmiana biegów <small id="m-shift">—</small></span>
           <select id="s-shift">
             <option value="auto">W trenażerze – od razu, jak Zwift/Rouvy</option>
             <option value="ftms">Przez nachylenie FTMS – awaryjnie</option>
           </select>
         </label>
+        <label class="row"><span>Ta sama prędkość w zegarku Garmin <small id="m-match">—</small></span><input type="checkbox" id="s-match"></label>
         <label class="row"><span>Tryb demo (bez sprzętu)</span><input type="checkbox" id="s-demo"></label>
       </section>
 

@@ -71,15 +71,23 @@ export class BleDevice extends EventTarget {
       this.clearListeners();
       await this.setup(server);
       this.backoff = 1500;
+      this.failures = 0;
       this.setState('on');
-      if (!this.silentReconnect) log(`${this.label}: połączono (${this.name || 'bez nazwy'})`);
+      if (!this.silentReconnect) {
+        const gap = this.lostAt ? ` ponownie po ${((Date.now() - this.lostAt) / 1000).toFixed(1).replace('.', ',')} s` : '';
+        log(`${this.label}: połączono${gap} (${this.name || 'bez nazwy'})`);
+      }
+      this.lostAt = 0;
       this.silentReconnect = false;
       this.afterConnect();
     } catch (e) {
-      log(`${this.label}: błąd połączenia – ${e?.message || e}`);
+      this.failures = (this.failures || 0) + 1;
+      // Planowe odnowienie (np. restart manetki): urządzenie wraca po chwili – próbuj szybciej i bez wpisów w dzienniku.
+      const quiet = this.silentReconnect && this.failures < 4;
+      if (!quiet) log(`${this.label}: błąd połączenia – ${e?.message || e}`);
       try { this.device.gatt.disconnect(); } catch { /* ignoruj */ }
       this.setState('off');
-      this.scheduleReconnect();
+      this.scheduleReconnect(quiet ? 500 * this.failures : undefined);
     }
   }
 
@@ -94,8 +102,13 @@ export class BleDevice extends EventTarget {
       log(`${this.label}: rozłączono`);
       return;
     }
-    if (!this.silentReconnect) log(`${this.label}: utracono połączenie – ponawiam`);
-    this.scheduleReconnect(this.silentReconnect ? 300 : undefined);
+    if (!this.silentReconnect) {
+      this.drops = (this.drops || 0) + 1;
+      if (!this.lostAt) this.lostAt = Date.now();
+      log(`${this.label}: utracono połączenie (${this.drops}. raz) – ponawiam`);
+    }
+    // Pierwsza próba od razu: urządzenie zwykle jest w zasięgu i wraca po chwili.
+    this.scheduleReconnect(this.silentReconnect ? 300 : 500);
   }
 
   scheduleReconnect(delay) {

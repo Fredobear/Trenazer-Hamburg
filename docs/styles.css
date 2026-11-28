@@ -53,15 +53,18 @@ button { font: inherit; color: inherit; }
 .chips { display: flex; gap: 6px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
-  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
   background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
-  padding: 5px 10px; font-size: 13px; cursor: pointer;
+  padding: 5px 9px; font-size: 13px; cursor: pointer;
 }
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: #4b5563; }
 .chip[data-state="on"] .dot { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 .chip[data-state="connecting"] .dot { background: var(--warn); animation: pulse 1s infinite; }
 .chip[data-state="demo"] .dot { background: #7c8cff; }
 @keyframes pulse { 50% { opacity: 0.3; } }
+.dots { display: inline-flex; gap: 3px; }
+.chip .dot[data-state="on"] { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.chip .dot[data-state="connecting"] { background: var(--warn); animation: pulse 1s infinite; }
 .lap { font-size: 13px; color: var(--muted); white-space: nowrap; flex: none; }
 /* Nazwa trasy (trasa bez pętli) ustępuje miejsca przyciskom urządzeń. */
 .lap.name { flex: 0 1000 auto; min-width: 0; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }

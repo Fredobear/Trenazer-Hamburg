@@ -5,13 +5,14 @@ import { analyzeTrack, buildRouteData, elevationSamples, fetchElevations, shapeP
 import { RouteLibrary, DEFAULT_ROUTE } from './routeLibrary.js';
 import { MAX_GRADE } from './sim/routeMath.js';
 import { BikePhysics, DEFAULT_PARAMS } from './sim/physics.js';
+import { SpeedMatch } from './sim/speedMatch.js';
 import { GEAR_RATIOS, DEFAULT_GEAR, clampGear } from './sim/gears.js';
 import { TrainerControl } from './sim/trainerControl.js';
 import { RideSession } from './sim/session.js';
 import { DemoTrainer, DemoHrm } from './sim/demo.js';
 import { FtmsTrainer } from './ble/ftms.js';
 import { HeartRateMonitor } from './ble/hrm.js';
-import { ZwiftClick } from './ble/zwiftClick.js';
+import { ZwiftClickPair } from './ble/zwiftClick.js';
 import { drawFullProfile, drawAhead, gradeColor } from './ui/profile.js';
 import { fmt, fmtTime, fmtGrade } from './ui/format.js';
 import { load, save, remove } from './util/storage.js';
@@ -19,7 +20,7 @@ import { log, getLog, onLog } from './util/log.js';
 
 const $ = (id) => document.getElementById(id);
 const POSITIONS = { tt: 0.25, drops: 0.30, hoods: 0.36 };
-const DEFAULTS = { riderMass: 75, bikeMass: 11, position: 'tt', difficulty: 100, demo: false, shiftMode: 'auto' };
+const DEFAULTS = { riderMass: 75, bikeMass: 11, position: 'tt', difficulty: 100, demo: false, shiftMode: 'auto', garminMatch: true };
 
 const settings = { ...DEFAULTS, ...load('settings', {}) };
 const library = new RouteLibrary({ load, save, remove });
@@ -28,11 +29,14 @@ let session = new RideSession();
 const physics = new BikePhysics();
 const control = new TrainerControl();
 let gear = clampGear(load('gear', DEFAULT_GEAR));
-const live = { power: 0, cadence: 0, speedKmh: 0, trainerAt: 0, hr: 0, hrAt: 0, trainerHr: 0 };
+const live = { power: 0, cadence: 0, speedKmh: 0, speedAt: 0, trainerAt: 0, hr: 0, hrAt: 0, trainerHr: 0 };
+// Dopasowanie oporu trenażera, żeby jego prędkość (zapisywana przez zegarek Garmin) zgadzała się z aplikacją.
+const speedMatch = new SpeedMatch();
+let matchKey = null;
 let powerHist = [];
 let trainer = null;
 let hrm = null;
-const click = new ZwiftClick();
+const clicks = new ZwiftClickPair({ store: { load, save } });
 let lastTick = performance.now();
 let lastDraw = 0;
 let lastSave = 0;
@@ -332,6 +336,7 @@ function createDevices() {
   }
   trainer.addEventListener('mode', (e) => {
     control.reset();
+    loadSpeedMatch();
     if (!settings.demo) {
       toast(e.detail === 'native'
         ? 'Trenażer: natywne biegi – zmiana biegu działa od razu'
@@ -344,7 +349,7 @@ function createDevices() {
     const d = e.detail;
     if (d.power !== undefined) live.power = d.power;
     if (d.cadence !== undefined) live.cadence = d.cadence;
-    if (d.speedKmh !== undefined) live.speedKmh = d.speedKmh;
+    if (d.speedKmh !== undefined) { live.speedKmh = d.speedKmh; live.speedAt = d.t; }
     if (d.heartRate) live.trainerHr = d.heartRate;
     live.trainerAt = d.t;
     powerHist.push({ t: d.t, p: live.power });
@@ -358,9 +363,9 @@ function createDevices() {
   renderChips();
 }
 
-click.addEventListener('shift', (e) => shift(e.detail));
-click.addEventListener('state', renderChips);
-click.addEventListener('warning', (e) => toast(e.detail, 6000));
+clicks.addEventListener('shift', (e) => shift(e.detail));
+clicks.addEventListener('state', renderChips);
+clicks.addEventListener('warning', (e) => toast(e.detail, 6000));
 
 async function choose(dev) {
   try {
@@ -373,22 +378,31 @@ async function choose(dev) {
 }
 
 function deviceState(dev) {
-  if (dev === click && click.renewing) return 'on';
+  if (dev?.renewing) return 'on';
   return dev?.state || 'off';
 }
 
 function renderChips() {
   $('chip-trainer').dataset.state = deviceState(trainer);
   $('chip-hrm').dataset.state = deviceState(hrm);
-  $('chip-click').dataset.state = deviceState(click);
-  const txt = (dev) => ({ on: `połączony${dev.name ? ` – ${dev.name}` : ''}`, connecting: 'łączenie…', off: 'niepołączony' })[deviceState(dev)];
+  clicks.units.forEach((u, i) => { $(`dot-click-${i}`).dataset.state = deviceState(u); });
+  const txt = (dev, fem = false) => {
+    const st = deviceState(dev);
+    if (st === 'connecting') return 'łączenie…';
+    const drops = dev.drops ? `, przerwy w połączeniu: ${dev.drops}` : '';
+    return st === 'on' ? `połączon${fem ? 'a' : 'y'}${dev.name ? ` – ${dev.name}` : ''}${drops}` : `niepołączon${fem ? 'a' : 'y'}`;
+  };
   if (trainer) { $('m-trainer').textContent = txt(trainer); $('m-btn-trainer').textContent = trainer.state === 'off' ? 'Połącz' : 'Rozłącz'; }
   $('m-shift').textContent = !trainer?.connected ? 'trenażer niepołączony'
     : trainer.mode === 'native' ? 'teraz: natywne biegi w trenażerze'
       : trainer.mode === 'ftms' ? 'teraz: symulacja FTMS' : 'ustalanie…';
   if (hrm) { $('m-hrm').textContent = txt(hrm); $('m-btn-hrm').textContent = hrm.state === 'off' ? 'Połącz' : 'Rozłącz'; }
-  $('m-click').textContent = txt(click) + (click.battery != null ? `, bateria ${click.battery}%` : '');
-  $('m-btn-click').textContent = click.state === 'off' && !click.renewing ? 'Połącz' : 'Rozłącz';
+  clicks.units.forEach((u, i) => {
+    $(`m-click-${i}-title`).textContent = u.displayName;
+    $(`m-click-${i}`).textContent = txt(u, true) + (u.battery != null ? `, bateria ${u.battery}%` : '') +
+      (u.lockable && deviceState(u) === 'on' ? ', restart co minutę (bez odblokowania Zwift)' : '');
+    $(`m-btn-click-${i}`).textContent = deviceState(u) === 'off' ? 'Połącz' : 'Rozłącz';
+  });
 }
 
 // ---------- Biegi ----------
@@ -416,8 +430,9 @@ function pushTrainer(now, force = false) {
       grade: Math.round(grade * difficulty * 10000) / 100, // % z dokładnością 0,01
       riderKg: params.riderMass,
       bikeKg: params.bikeMass,
-      cw: Math.round(params.rho * params.cda * 1000) / 1000, // kg/m (siła = ½·Cw·v², jak ANT+ FE-C)
-      crr: params.crr,
+      // kg/m (siła = ½·Cw·v², jak ANT+ FE-C); ×k – dopasowanie, by prędkość trenażera (i zegarka) = prędkość w aplikacji
+      cw: Math.round(params.rho * params.cda * matchScale() * 1000) / 1000,
+      crr: Math.round(params.crr * matchScale() * 100000) / 100000,
     });
     return;
   }
@@ -430,6 +445,45 @@ function pushTrainer(now, force = false) {
   }
 }
 
+// ---------- Zgodność z zegarkiem Garmin ----------
+// Zegarek zapisuje prędkość i dystans z trenażera. Opór trenażera dopasowujemy tak, żeby jego prędkość
+// była taka jak w aplikacji (sim/speedMatch.js); współczynnik zapamiętujemy osobno dla każdego trenażera.
+let matchToasted = false;
+const matchScale = () => (settings.garminMatch && trainer?.mode === 'native' ? speedMatch.scale : 1);
+
+function loadSpeedMatch() {
+  matchKey = trainer?.device?.id || trainer?.name || 'trenazer';
+  const k = Number(load('trainer.match', {})[matchKey]);
+  speedMatch.scale = k > 0 ? k : 1;
+  speedMatch.reset();
+}
+
+function sampleSpeedMatch(dt, power, cadence, trainerKmh) {
+  if (!settings.garminMatch || trainer?.mode !== 'native') return;
+  const d = session.distance;
+  const grade = route.gradeAt(d);
+  const ok = trainerKmh >= 12 && power >= 60 && cadence >= 45 && Math.abs(grade) <= 0.01 && Math.abs(route.gradeAhead(d, 150)) <= 0.012;
+  if (!speedMatch.sample({ dt, ok, trainerKmh, power, grade, params: physicsParams() })) return;
+  const all = load('trainer.match', {});
+  all[matchKey || 'trenazer'] = speedMatch.scale;
+  save('trainer.match', all);
+  const l = speedMatch.last;
+  log(`Zgodność z zegarkiem: trenażer ${fmt(l.vt * 3.6, 1)} km/h, aplikacja ${fmt(l.va * 3.6, 1)} km/h → opór powietrza ×${fmt(speedMatch.scale, 2)}`);
+  pushTrainer(performance.now(), true);
+  if (!matchToasted && Math.abs(speedMatch.scale - 1) > 0.1) {
+    matchToasted = true;
+    toast('Dopasowuję opór trenażera, żeby zegarek zapisał tę samą prędkość co aplikacja. Możesz potrzebować lżejszego biegu.', 6000);
+  }
+}
+
+function matchText() {
+  if (!settings.garminMatch) return 'wyłączone – zegarek zapisze prędkość liczoną przez trenażer';
+  const k = speedMatch.scale;
+  const base = Math.abs(k - 1) < 0.005 ? 'jeszcze bez korekty – uczy się na płaskim w trakcie jazdy' : `opór powietrza w trenażerze ×${fmt(k, 2)}`;
+  const l = speedMatch.last;
+  return l ? `${base}; ostatnio trenażer ${fmt(l.vt * 3.6, 1)} / aplikacja ${fmt(l.va * 3.6, 1)} km/h` : base;
+}
+
 // ---------- Pętla główna ----------
 function tick() {
   const now = performance.now();
@@ -440,12 +494,17 @@ function tick() {
   const cadence = fresh ? live.cadence : 0;
   let hr = now - live.hrAt < 5000 ? live.hr : 0;
   if (!hr && fresh && live.trainerHr) hr = live.trainerHr;
+  // Krótka przerwa w połączeniu z pulsometrem: na ekranie zostaje ostatnie tętno (do 15 s), do średnich nie wchodzi.
+  const hrReconnecting = hrm && hrm.device && !hrm.userDisconnect && hrm.state !== 'on';
+  const hrShown = hr || (hrReconnecting && now - live.hrAt < 15000 ? live.hr : 0);
+  const trainerKmh = fresh && now - live.speedAt < 3000 ? live.speedKmh : 0;
 
   physics.setParams(physicsParams());
   if (session.running) {
     const prevLap = route.lapIndex(session.distance);
     physics.step(power, route.gradeAt(session.distance), dt, route.speedCap(session.distance));
-    session.update({ dt, power, hr, cadence, speed: physics.v });
+    session.update({ dt, power, hr, cadence, speed: physics.v, trainerSpeed: trainerKmh / 3.6 });
+    sampleSpeedMatch(dt, power, cadence, trainerKmh);
     if (session.distance >= route.total) {
       session.distance = route.total;
       finishRide(true);
@@ -463,7 +522,7 @@ function tick() {
 
   if (fresh) control.observe(cadence, live.speedKmh);
   pushTrainer(now);
-  render(now, { power, cadence, hr });
+  render(now, { power, cadence, hr: hrShown });
   if (now - lastSave > 5000) { lastSave = now; autosave(); }
 }
 
@@ -533,7 +592,8 @@ function diagText() {
     const s = trainer.nativeSent;
     return `${head}, natywne biegi` +
       (trainer.ackRatio != null ? `, trenażer potwierdził ${fmt(trainer.ackRatio, 2)}` : ', czekam na potwierdzenie') +
-      (s ? `, wysłano: nachylenie ${fmt(s.grade, 2)}%, Cw ${fmt(s.cw, 2)}, masa ${fmt(s.riderKg + s.bikeKg, 1)} kg` : '');
+      (s ? `, wysłano: nachylenie ${fmt(s.grade, 2)}%, Cw ${fmt(s.cw, 2)}, masa ${fmt(s.riderKg + s.bikeKg, 1)} kg` : '') +
+      (performance.now() - live.speedAt < 3000 ? `, prędkość trenażera (zegarek) ${fmt(live.speedKmh, 1)} km/h` : '');
   }
   if (trainer.mode === 'ftms') {
     const p = control.last;
@@ -605,6 +665,7 @@ function summaryEntry() {
     hrMax: session.hrMax,
     avgCadence: session.avgCadence,
     kj: session.kj,
+    trainerDistance: session.trainerDistance || 0,
     laps: session.laps,
   };
 }
@@ -617,6 +678,9 @@ function showSummary(e, title) {
     cell('NP', `${fmt(e.np)} W`) + cell('Śr. tętno', e.avgHr ? `${fmt(e.avgHr)} bpm` : '—') +
     cell('Maks. tętno', e.hrMax ? `${fmt(e.hrMax)} bpm` : '—') + cell('Śr. kadencja', e.avgCadence ? `${fmt(e.avgCadence)} rpm` : '—') +
     cell('Praca', `${fmt(e.kj)} kJ`);
+  if (e.trainerDistance > 0) {
+    html += cell('Zegarek Garmin (prędkość z trenażera)', `${fmt(e.trainerDistance / 1000, 2)} km`, 'full');
+  }
   if (e.laps?.length) {
     const rows = e.laps.map((l) => `<tr><td>${l.lap}</td><td>${fmtTime(l.time)}</td><td>${fmt(l.avgSpeed * 3.6, 1)}</td><td>${fmt(l.avgPower)}</td><td>${l.avgHr ? fmt(l.avgHr) : '—'}</td></tr>`).join('');
     html += `<div class="full"><table><tr><th>Pętla</th><th>Czas</th><th>km/h</th><th>W</th><th>bpm</th></tr>${rows}</table></div>`;
@@ -701,6 +765,8 @@ function fillMenu() {
   $('s-diff').value = settings.difficulty;
   $('s-diff-v').textContent = `${settings.difficulty}%`;
   $('s-shift').value = settings.shiftMode;
+  $('s-match').checked = !!settings.garminMatch;
+  $('m-match').textContent = matchText();
   renderFullscreen();
   $('m-log').value = getLog();
   renderChips();
@@ -737,17 +803,24 @@ function bindUi() {
   renderFullscreen();
   $('chip-trainer').addEventListener('click', () => (trainer.state === 'off' ? choose(trainer) : ($('btn-menu').click())));
   $('chip-hrm').addEventListener('click', () => (hrm.state === 'off' ? choose(hrm) : ($('btn-menu').click())));
-  $('chip-click').addEventListener('click', () => (click.state === 'off' && !click.renewing ? choose(click) : ($('btn-menu').click())));
+  $('chip-click').addEventListener('click', () => { const u = clicks.nextFree(); if (u) choose(u); else $('btn-menu').click(); });
 
   $('m-btn-trainer').addEventListener('click', () => (trainer.state === 'off' ? choose(trainer) : trainer.disconnect()));
   $('m-btn-hrm').addEventListener('click', () => (hrm.state === 'off' ? choose(hrm) : hrm.disconnect()));
-  $('m-btn-click').addEventListener('click', () => (click.state === 'off' && !click.renewing ? choose(click) : click.disconnect()));
+  clicks.units.forEach((u, i) => $(`m-btn-click-${i}`).addEventListener('click', () => (deviceState(u) === 'off' ? choose(u) : u.disconnect())));
   $('s-demo').addEventListener('change', () => {
     settings.demo = $('s-demo').checked;
     save('settings', settings);
     createDevices();
     updateBanner();
     toast(settings.demo ? 'Tryb demo: strzałki ↑/↓ zmieniają moc wirtualnego zawodnika' : 'Tryb demo wyłączony');
+  });
+  $('s-match').addEventListener('change', () => {
+    settings.garminMatch = $('s-match').checked;
+    save('settings', settings);
+    speedMatch.reset();
+    $('m-match').textContent = matchText();
+    pushTrainer(performance.now(), true);
   });
   $('s-shift').addEventListener('change', () => {
     settings.shiftMode = $('s-shift').value === 'ftms' ? 'ftms' : 'auto';

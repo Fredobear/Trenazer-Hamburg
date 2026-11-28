@@ -32,6 +32,9 @@ export class DemoTrainer extends DemoDevice {
     this.native = { ratio: 2.4, grade: 0, riderKg: 75, bikeKg: 9, cw: 0.3, crr: 0.004 };
     this.ackRatio = null;
     this.power = 0;
+    // Jak bardzo model oporu trenażera różni się od fizyki aplikacji (1 = tak samo). Prawdziwy KICKR
+    // w pierwszej jeździe liczył opór powietrza ~0,6× – do testów dopasowania prędkości (speedMatch).
+    this.aeroFactor = 1;
   }
 
   connect() {
@@ -57,7 +60,7 @@ export class DemoTrainer extends DemoDevice {
       const v = (this.cadence / 60) * n.ratio * WHEEL;
       const th = Math.atan(n.grade / 100);
       const m = n.riderKg + n.bikeKg;
-      return { v, need: (m * G * (Math.sin(th) + n.crr * Math.cos(th)) + 0.5 * n.cw * v * v) * v };
+      return { v, need: (m * G * (Math.sin(th) + n.crr * Math.cos(th)) + 0.5 * n.cw * this.aeroFactor * v * v) * v };
     }
     const v = (this.cadence / 60) * this.rp * WHEEL;
     const th = Math.atan(this.sim.grade / 100);

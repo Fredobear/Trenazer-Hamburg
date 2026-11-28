@@ -6,6 +6,7 @@ export class RideSession {
     Object.assign(this, {
       state: 'idle', // idle | running | paused | finished
       distance: 0,
+      trainerDistance: 0, // dystans z prędkości trenażera – tyle zapisze zegarek Garmin
       elapsed: 0,
       movingTime: 0,
       energyJ: 0,
@@ -34,10 +35,11 @@ export class RideSession {
   finish() { this.state = 'finished'; this.finishedAt = Date.now(); }
   get running() { return this.state === 'running'; }
 
-  update({ dt, power = 0, hr = 0, cadence = 0, speed = 0 }) {
+  update({ dt, power = 0, hr = 0, cadence = 0, speed = 0, trainerSpeed = 0 }) {
     if (this.state !== 'running') return;
     this.elapsed += dt;
     this.distance += speed * dt;
+    this.trainerDistance = (this.trainerDistance || 0) + trainerSpeed * dt;
     const moving = speed > 0.3;
     if (moving) {
       this.movingTime += dt;

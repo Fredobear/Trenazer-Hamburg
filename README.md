@@ -25,22 +25,40 @@ Darmowy symulator jazdy po trasie rowerowej **IRONMAN Hamburg** dla trenażera *
 5. Połącz sprzęt:
    - „Trenażer” → wybierz KICKR. Po chwili pojawi się komunikat „natywne biegi – zmiana biegu działa od razu”,
    - „Tętno” → wybierz pulsometr Garmina. Może być jednocześnie połączony z zegarkiem (przez ANT+) i z aplikacją (przez Bluetooth),
-   - „Manetka” → wybierz **prawy** kontroler „Zwift Click”, nie trenażer.
+   - „Manetki” → połącz obie, jedną po drugiej: naciśnij przycisk na manetce, żeby się obudziła, i wybierz „Zwift Click” (nie trenażer). Potem to samo z drugą. W ustawieniach są dwie osobne pozycje, a aplikacja sama rozpozna, która jest lewa, a która prawa.
 6. Na zegarku Garmina uruchom aktywność **Rower stacjonarny / Jazda wirtualna**. Pulsometr i KICKR paruj z zegarkiem. To zegarek zapisuje trening dla Garmina. Nie włączaj na zegarku sterowania trenażerem (ustawianie oporu, mocy, trasy), bo wtedy zegarek przejmie opór i biegi z aplikacji przestaną działać.
 7. Naciśnij **Start** w aplikacji. Po mecie zapisz aktywność na zegarku. Trafi do Garmin Connect (liczy się do Training Status) i automatycznie na Stravę.
 
-W Garminie i na Stravie zgadzają się moc, tętno, kadencja i czas. Dystans i prędkość zegarek bierze z trenażera, a nie z wirtualnej trasy, więc trochę różnią się od aplikacji. W pierwszym teście zegarek pokazał 2,10 km i 34,6 km/h, a aplikacja 1,90 km i 35,8 km/h. Zegarek nagrywał przy tym 27 s dłużej. Pełne dane z trasy (prędkość, średnie, międzyczasy pętli) są w podsumowaniu i historii w aplikacji.
+W Garminie i na Stravie zgadzają się moc, tętno, kadencja i czas. **Dystans i prędkość zegarek bierze z trenażera**, a nie z aplikacji. Trenażer liczy prędkość własnym modelem oporu, który był lżejszy od fizyki aplikacji. W godzinnej jeździe przy 157 W zegarek zapisał 39,1 km (38,9 km/h), a aplikacja 31,7 km.
+
+**Zgodność z zegarkiem** (*Ustawienia → Ta sama prędkość w zegarku Garmin*, domyślnie włączone):
+- W trakcie jazdy na płaskim aplikacja porównuje prędkość trenażera z prędkością, jaką przy tej samej mocy daje jej fizyka.
+- Stopniowo dopasowuje opór powietrza wysyłany do trenażera, aż obie będą równe. Zwykle zajmuje to 1–3 minuty, a wynik zapamiętuje na kolejne jazdy.
+- Od tej chwili zegarek zapisuje tę samą prędkość i prawie ten sam dystans co aplikacja.
+- Przy tej samej mocy pojedziesz na lżejszym biegu (np. 15 zamiast 17–18), bo bieg i kadencja zaczynają pasować do prędkości jak na prawdziwym rowerze.
+- W podsumowaniu jazdy jest dystans „Zegarek Garmin”, więc od razu widać, czy się zgadza.
+- Mała różnica zostaje przy zakrętach: aplikacja zwalnia przed nimi, a trenażer nie hamuje.
+
+Przewyższenia zegarek nie zapisze. Trening w pomieszczeniu nie ma wysokości, a dodać ją mogą tylko aplikacje partnerskie Garmina (Zwift, Rouvy). Pełny profil i podjazdy są w aplikacji.
 
 > Dlaczego zegarek? Garmin wlicza do Training Status tylko treningi z własnych urządzeń i z kilku partnerów (Zwift, Rouvy, TrainerRoad itd.). Prywatna aplikacja nie może wysłać tam treningu tak, żeby się liczył. Zegarek nagrywający równolegle rozwiązuje to za darmo, a połączenie Garmin → Strava przenosi trening na Stravę.
 
 ## Biegi
 
-- **„+”** na prawej manetce = cięższy bieg, **„B”** = lżejszy. Przytrzymanie przycisku zmienia kilka biegów. Przyciski −/+ na ekranie działają zawsze.
+- **„+”** na prawej manetce = cięższy bieg, **„B”** na prawej i **„−”** na lewej = lżejszy. Przytrzymanie przycisku zmienia kilka biegów. Przyciski −/+ na ekranie działają zawsze.
 - **Zmiana biegu działa od razu, jak w Rouvy.** Aplikacja wysyła przełożenie do trenażera tym samym protokołem, którego używają Zwift i Rouvy (natywne wirtualne biegi KICKR CORE 2 z Zwift Cog), a opór zmienia sam trenażer.
-- Biegów jest 24, z takimi samymi przełożeniami jak w Zwift: od 0,75 do 5,49, bieg 12 = 2,40. Na płaskiej trasie w Hamburgu przy ~90 obr/min będziesz jechać głównie na biegach 17–22. Przełożenie widać pod numerem biegu.
+- Biegów jest 24, z takimi samymi przełożeniami jak w Zwift: od 0,75 do 5,49, bieg 12 = 2,40. Na płaskiej trasie w Hamburgu przy ~90 obr/min i 150–250 W będziesz jechać zwykle na biegach 14–19. Przełożenie widać pod numerem biegu.
 - Gdyby trenażer nie przyjmował natywnych biegów, aplikacja sama przejdzie na tryb awaryjny „przez nachylenie FTMS” i pokaże to w komunikacie. Tryb możesz też wybrać ręcznie: *Ustawienia → Zmiana biegów*.
 - **Nie aktualizuj firmware manetek** w aplikacji Zwift. Nowsze wersje mogą zablokować współpracę z innymi aplikacjami.
-- Jeśli połączysz lewą manetkę, będzie działać z krótkimi przerwami mniej więcej co minutę (blokada Zwift). Prawa działa bez przerw.
+- **Obie manetki naraz:** łączysz je osobno. Lewa przekazuje też naciśnięcia prawej, więc to samo naciśnięcie przychodzi dwa razy. Aplikacja liczy je raz.
+- **Lewa** bez odblokowania w aplikacji Zwift blokuje się po ok. minucie i przestaje wysyłać przyciski. Aplikacja restartuje ją wtedy sama, a później co ok. 50 s, zawsze w chwili, gdy nie naciskasz przycisków. Przerwa trwa 1–2 s i ikona zostaje zielona. W tej chwili lżejszy bieg zmienisz „B” na prawej. Jeśli raz dziennie połączysz manetki w aplikacji Zwift (10–30 s, potem zamknij Zwift), lewa działa bez restartów przez ok. dobę.
+- **Prawa** zasypia po minucie bez naciśnięć. Aplikacja podtrzymuje ją krótkim sygnałem co 3 s. Gdyby to nie wystarczyło, sama przejdzie na odnawianie połączenia co 50 s bez naciśnięć i zapamięta to dla tej manetki.
+
+## Gdy coś się rozłącza
+
+- Krótkie przerwy aplikacja wznawia sama, zwykle w 1–2 s. Tętno zostaje wtedy na ekranie do 15 s.
+- W ustawieniach przy urządzeniu widać liczbę przerw w połączeniu, a w *Diagnostyce* dokładny czas każdej przerwy i powrotu. Przy problemie użyj „Kopiuj dziennik” i wklej go Claude'owi.
+- Pulsometr może mieć ograniczoną liczbę połączeń Bluetooth. Jeśli zegarek łączy się z nim przez Bluetooth, może zabierać połączenie telefonowi. Lepiej, żeby zegarek używał ANT+: w ustawieniach czujników zegarka sprawdź typ połączenia pulsometru.
 
 ## Trasa
 
@@ -117,6 +135,7 @@ npm run build:route  # przebudowa profilu z oficjalnego GPX (tools/source/, poza
     - `routeFile.js`: odczyt GPX/TCX (bez bibliotek),
     - `routeImport.js`: rozpoznanie trasy, wysokości z Open-Meteo, budowa profilu,
     - `routeMath.js`: geometria, pętle, czyszczenie wysokości, zakręty, podjazdy,
+    - `speedMatch.js`: dopasowanie oporu, żeby prędkość trenażera (zapisywana przez zegarek) = prędkość aplikacji,
   - `js/routeLibrary.js`: lista tras (wbudowany Hamburg + trasy z plików w localStorage),
   - `js/ui/`: wykresy profilu i formatowanie,
   - `route/hamburg.json`: profil wysokości jednej pętli (co 25 m) i liczba pętli.
