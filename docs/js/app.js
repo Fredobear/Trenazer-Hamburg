@@ -5,7 +5,7 @@ import { analyzeTrack, buildRouteData, elevationSamples, fetchElevations, shapeP
 import { RouteLibrary, DEFAULT_ROUTE } from './routeLibrary.js';
 import { MAX_GRADE } from './sim/routeMath.js';
 import { BikePhysics, DEFAULT_PARAMS } from './sim/physics.js';
-import { SpeedMatch } from './sim/speedMatch.js';
+import { GarminSpeedSync, transformNative } from './sim/garminSpeed.js';
 import { GEAR_RATIOS, DEFAULT_GEAR, clampGear } from './sim/gears.js';
 import { TrainerControl } from './sim/trainerControl.js';
 import { RideSession } from './sim/session.js';
@@ -30,8 +30,8 @@ const physics = new BikePhysics();
 const control = new TrainerControl();
 let gear = clampGear(load('gear', DEFAULT_GEAR));
 const live = { power: 0, cadence: 0, speedKmh: 0, speedAt: 0, trainerAt: 0, hr: 0, hrAt: 0, trainerHr: 0 };
-// Dopasowanie oporu trenażera, żeby jego prędkość (zapisywana przez zegarek Garmin) zgadzała się z aplikacją.
-const speedMatch = new SpeedMatch();
+// Ta sama prędkość w zegarku Garmin co w aplikacji – przeliczenie przełożenia bez zmiany oporu (sim/garminSpeed.js).
+const garminSync = new GarminSpeedSync();
 let matchKey = null;
 let powerHist = [];
 let trainer = null;
@@ -336,7 +336,7 @@ function createDevices() {
   }
   trainer.addEventListener('mode', (e) => {
     control.reset();
-    loadSpeedMatch();
+    loadGarminSync();
     if (!settings.demo) {
       toast(e.detail === 'native'
         ? 'Trenażer: natywne biegi – zmiana biegu działa od razu'
@@ -409,6 +409,7 @@ function renderChips() {
 function shift(dir) {
   const ng = clampGear(gear + dir);
   if (ng === gear) return;
+  garminSync.onShift(performance.now(), sentRatio(gear), sentRatio(ng));
   gear = ng;
   pushTrainer(performance.now(), true); // najpierw trenażer – opór ma się zmienić od razu
   save('gear', gear);
@@ -425,14 +426,20 @@ function pushTrainer(now, force = false) {
   const difficulty = settings.difficulty / 100;
   if (trainer.mode === 'native') {
     // Natywne biegi: trenażer dostaje przełożenie i nachylenie i sam liczy opór (jak w Zwift i Rouvy).
-    trainer.setNative({
+    // Dla zegarka: przełożenie ×k i opory przeliczone tak, że moment na korbie jest ten sam (k = 1, gdy wyłączone).
+    const t = transformNative({
       ratio: GEAR_RATIOS[gear],
-      grade: Math.round(grade * difficulty * 10000) / 100, // % z dokładnością 0,01
+      grade: grade * difficulty * 100, // %
+      crr: params.crr,
+      cw: params.rho * params.cda, // kg/m (siła = ½·Cw·v², jak ANT+ FE-C)
+    }, garminSync.k);
+    trainer.setNative({
+      ratio: t.ratio,
+      grade: Math.round(t.grade * 100) / 100, // % z dokładnością 0,01
       riderKg: params.riderMass,
       bikeKg: params.bikeMass,
-      // kg/m (siła = ½·Cw·v², jak ANT+ FE-C); ×k – dopasowanie, by prędkość trenażera (i zegarka) = prędkość w aplikacji
-      cw: Math.round(params.rho * params.cda * matchScale() * 1000) / 1000,
-      crr: Math.round(params.crr * matchScale() * 100000) / 100000,
+      cw: Math.round(t.cw * 1000) / 1000,
+      crr: Math.round(t.crr * 100000) / 100000,
     });
     return;
   }
@@ -445,43 +452,49 @@ function pushTrainer(now, force = false) {
   }
 }
 
-// ---------- Zgodność z zegarkiem Garmin ----------
-// Zegarek zapisuje prędkość i dystans z trenażera. Opór trenażera dopasowujemy tak, żeby jego prędkość
-// była taka jak w aplikacji (sim/speedMatch.js); współczynnik zapamiętujemy osobno dla każdego trenażera.
-let matchToasted = false;
-const matchScale = () => (settings.garminMatch && trainer?.mode === 'native' ? speedMatch.scale : 1);
+// ---------- Ta sama prędkość w zegarku Garmin ----------
+// Zegarek zapisuje prędkość z trenażera. Trenażer dostaje przełożenie ×k i przeliczone opory: jazda (moment
+// na korbie) bez zmian, a prędkość trenażera = prędkość w aplikacji. Najpierw sprawdzamy przy zmianach biegów,
+// czy trenażer liczy prędkość z przełożenia; wynik zapamiętujemy osobno dla każdego trenażera.
+let syncToasted = false;
+const sentRatio = (g) => GEAR_RATIOS[g] * garminSync.k;
 
-function loadSpeedMatch() {
+function loadGarminSync() {
   matchKey = trainer?.device?.id || trainer?.name || 'trenazer';
-  const k = Number(load('trainer.match', {})[matchKey]);
-  speedMatch.scale = k > 0 ? k : 1;
-  speedMatch.reset();
+  const st = load('trainer.speedsync', {})[matchKey];
+  garminSync.status = st === 'ok' || st === 'no' ? st : 'unknown';
+  garminSync.scores = [];
+  remove('trainer.match'); // poprzednia wersja (zmiana oporu) – już nieużywana
 }
 
-function sampleSpeedMatch(dt, power, cadence, trainerKmh) {
-  if (!settings.garminMatch || trainer?.mode !== 'native') return;
-  const d = session.distance;
-  const grade = route.gradeAt(d);
-  const ok = trainerKmh >= 12 && power >= 60 && cadence >= 45 && Math.abs(grade) <= 0.01 && Math.abs(route.gradeAhead(d, 150)) <= 0.012;
-  if (!speedMatch.sample({ dt, ok, trainerKmh, power, grade, params: physicsParams() })) return;
-  const all = load('trainer.match', {});
-  all[matchKey || 'trenazer'] = speedMatch.scale;
-  save('trainer.match', all);
-  const l = speedMatch.last;
-  log(`Zgodność z zegarkiem: trenażer ${fmt(l.vt * 3.6, 1)} km/h, aplikacja ${fmt(l.va * 3.6, 1)} km/h → opór powietrza ×${fmt(speedMatch.scale, 2)}`);
-  pushTrainer(performance.now(), true);
-  if (!matchToasted && Math.abs(speedMatch.scale - 1) > 0.1) {
-    matchToasted = true;
-    toast('Dopasowuję opór trenażera, żeby zegarek zapisał tę samą prędkość co aplikacja. Możesz potrzebować lżejszego biegu.', 6000);
+function sampleGarminSync(now, dt, cadence, trainerKmh) {
+  if (trainer?.mode !== 'native' || !trainerKmh) return;
+  const before = garminSync.status;
+  const changed = garminSync.sample({ t: now, dt, cadence, trainerKmh, sentRatio: sentRatio(gear), appSpeed: physics.v, enabled: !!settings.garminMatch });
+  if (garminSync.status !== before) {
+    const all = load('trainer.speedsync', {});
+    all[matchKey || 'trenazer'] = garminSync.status;
+    save('trainer.speedsync', all);
+    log(garminSync.status === 'ok'
+      ? 'Zegarek: trenażer liczy prędkość z przełożenia – włączam tę samą prędkość co w aplikacji'
+      : 'Zegarek: prędkość trenażera nie zależy od przełożenia – nie da się jej dopasować bez zmiany oporu');
+  }
+  if (!changed) return;
+  pushTrainer(now, true);
+  if (garminSync.k !== 1 && !syncToasted) {
+    syncToasted = true;
+    log(`Zegarek: prędkość z aplikacji (przełożenie w trenażerze ×${fmt(garminSync.k, 2)}, opór bez zmian)`);
   }
 }
 
 function matchText() {
   if (!settings.garminMatch) return 'wyłączone – zegarek zapisze prędkość liczoną przez trenażer';
-  const k = speedMatch.scale;
-  const base = Math.abs(k - 1) < 0.005 ? 'jeszcze bez korekty – uczy się na płaskim w trakcie jazdy' : `opór powietrza w trenażerze ×${fmt(k, 2)}`;
-  const l = speedMatch.last;
-  return l ? `${base}; ostatnio trenażer ${fmt(l.vt * 3.6, 1)} / aplikacja ${fmt(l.va * 3.6, 1)} km/h` : base;
+  if (garminSync.status === 'no') return 'niemożliwe z tym trenażerem: jego prędkość nie zależy od biegu';
+  if (garminSync.status !== 'ok') {
+    const n = garminSync.scores.length;
+    return `sprawdzam przy zmianach biegów (${n}/3) – jazda i opór bez zmian`;
+  }
+  return `działa – zegarek dostaje prędkość z aplikacji (×${fmt(garminSync.k, 2)}), jazda i opór bez zmian`;
 }
 
 // ---------- Pętla główna ----------
@@ -504,7 +517,6 @@ function tick() {
     const prevLap = route.lapIndex(session.distance);
     physics.step(power, route.gradeAt(session.distance), dt, route.speedCap(session.distance));
     session.update({ dt, power, hr, cadence, speed: physics.v, trainerSpeed: trainerKmh / 3.6 });
-    sampleSpeedMatch(dt, power, cadence, trainerKmh);
     if (session.distance >= route.total) {
       session.distance = route.total;
       finishRide(true);
@@ -521,6 +533,7 @@ function tick() {
   }
 
   if (fresh) control.observe(cadence, live.speedKmh);
+  sampleGarminSync(now, dt, cadence, trainerKmh);
   pushTrainer(now);
   render(now, { power, cadence, hr: hrShown });
   if (now - lastSave > 5000) { lastSave = now; autosave(); }
@@ -571,6 +584,7 @@ function render(now, cur) {
     drawAhead($('c-ahead'), route, d);
     drawFullProfile($('c-profile'), route, d);
     $('m-diag').textContent = diagText();
+    if ($('menu').open) $('m-match').textContent = matchText();
   }
 }
 
@@ -591,7 +605,7 @@ function diagText() {
   if (trainer.mode === 'native') {
     const s = trainer.nativeSent;
     return `${head}, natywne biegi` +
-      (trainer.ackRatio != null ? `, trenażer potwierdził ${fmt(trainer.ackRatio, 2)}` : ', czekam na potwierdzenie') +
+      (trainer.ackRatio != null ? `, trenażer potwierdził ${fmt(trainer.ackRatio, 2)}${garminSync.k !== 1 ? ` (= ${fmt(GEAR_RATIOS[gear], 2)} × ${fmt(garminSync.k, 2)} dla zegarka)` : ''}` : ', czekam na potwierdzenie') +
       (s ? `, wysłano: nachylenie ${fmt(s.grade, 2)}%, Cw ${fmt(s.cw, 2)}, masa ${fmt(s.riderKg + s.bikeKg, 1)} kg` : '') +
       (performance.now() - live.speedAt < 3000 ? `, prędkość trenażera (zegarek) ${fmt(live.speedKmh, 1)} km/h` : '');
   }
@@ -818,7 +832,6 @@ function bindUi() {
   $('s-match').addEventListener('change', () => {
     settings.garminMatch = $('s-match').checked;
     save('settings', settings);
-    speedMatch.reset();
     $('m-match').textContent = matchText();
     pushTrainer(performance.now(), true);
   });

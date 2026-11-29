@@ -1,51 +1,104 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SpeedMatch } from '../docs/js/sim/speedMatch.js';
+import { GarminSpeedSync, transformNative } from '../docs/js/sim/garminSpeed.js';
 import { DemoTrainer } from '../docs/js/sim/demo.js';
-import { DEFAULT_PARAMS, steadySpeed } from '../docs/js/sim/physics.js';
+import { DEFAULT_PARAMS, BikePhysics } from '../docs/js/sim/physics.js';
+import { GEAR_RATIOS, WHEEL } from '../docs/js/sim/gears.js';
 import { RideSession } from '../docs/js/sim/session.js';
 import { ZwiftClick, ZwiftClickPair, parseZwiftMessage, RIDE_ON, REBOOT } from '../docs/js/ble/zwiftClick.js';
 
-// ---------- Zgodność prędkości z zegarkiem Garmin ----------
-const PARAMS = { ...DEFAULT_PARAMS, riderMass: 75, bikeMass: 9, cda: 0.25 };
+// ---------- Ta sama prędkość w zegarku Garmin (bez zmiany oporu) ----------
+// Parametry z jazdy użytkownika: 93 kg + 9 kg, pozycja czasowa.
+const PARAMS = { ...DEFAULT_PARAMS, riderMass: 93, bikeMass: 9, cda: 0.25 };
+const BASE = { grade: 0, crr: PARAMS.crr, cw: PARAMS.rho * PARAMS.cda };
 
-/** Jazda z mocą ~200 W po płaskim: trenażer demo z modelem oporu różnym od fizyki aplikacji. */
-function ride(aeroFactor, minutes = 12) {
-  const t = new DemoTrainer();
-  t.mode = 'native';
-  t.aeroFactor = aeroFactor;
-  t.targetPower = 200;
-  const base = { cw: PARAMS.rho * PARAMS.cda, crr: PARAMS.crr };
-  t.setNative({ ratio: 3.49, grade: 0, riderKg: 75, bikeKg: 9, ...base });
-  const sm = new SpeedMatch();
-  let last = null;
-  t.addEventListener('data', (e) => { last = e.detail; });
-  for (let i = 0; i < minutes * 240; i++) {
-    t.tick();
-    if (sm.sample({ dt: 0.25, ok: true, trainerKmh: last.speedKmh, power: last.power, grade: 0, params: PARAMS })) {
-      t.setNative({ cw: base.cw * sm.scale, crr: base.crr * sm.scale });
+test('Przeliczenie dla zegarka: ten sam opór na korbie przy każdej kadencji, prędkość trenażera ×k', () => {
+  for (const k of [0.55, 0.82, 1.3]) {
+    for (const grade of [-6, 0, 4, 12]) {
+      for (const cadence of [60, 90, 110]) {
+        const plain = new DemoTrainer();
+        plain.mode = 'native';
+        plain.aeroFactor = 0.6;
+        plain.cadence = cadence;
+        plain.setNative({ ratio: 3.49, riderKg: 93, bikeKg: 9, ...BASE, grade });
+        const moved = new DemoTrainer();
+        moved.mode = 'native';
+        moved.aeroFactor = 0.6;
+        moved.cadence = cadence;
+        moved.setNative({ riderKg: 93, bikeKg: 9, ...transformNative({ ratio: 3.49, ...BASE, grade }, k) });
+        const a = plain.load(), b = moved.load();
+        assert.ok(Math.abs(b.need - a.need) <= Math.max(0.05, 1e-3 * Math.abs(a.need)), `k ${k}, ${grade}%, ${cadence} rpm: ${a.need} vs ${b.need}`);
+        assert.ok(Math.abs(b.v - k * a.v) < 1e-9);
+      }
     }
   }
-  return { sm, trainerKmh: last.speedKmh, appKmh: steadySpeed(200, 0, PARAMS) * 3.6 };
+  assert.deepEqual(transformNative({ ratio: 2.4, grade: 3, crr: 0.004, cw: 0.3 }, 1), { ratio: 2.4, grade: 3, crr: 0.004, cw: 0.3 });
+});
+
+/**
+ * Jazda ~157 W po płaskim z biegiem zmienianym co 8 s; trenażer demo liczy prędkość z przełożenia,
+ * opór powietrza ma lżejszy niż fizyka aplikacji (jak KICKR w pierwszej jeździe). Drugi, identyczny trenażer
+ * jedzie bez przeliczenia – do porównania odczucia jazdy (kadencji).
+ */
+function ride({ minutes = 6, physicalSpeed = false, enabled = true } = {}) {
+  const mk = () => {
+    const t = new DemoTrainer();
+    t.mode = 'native';
+    t.aeroFactor = 0.6;
+    t.targetPower = 157;
+    return t;
+  };
+  const synced = mk();
+  const plain = mk();
+  const sync = new GarminSpeedSync();
+  const bike = new BikePhysics(PARAMS);
+  let gear = 15;
+  const send = () => {
+    synced.setNative({ riderKg: 93, bikeKg: 9, ...transformNative({ ratio: GEAR_RATIOS[gear], ...BASE }, sync.k) });
+    plain.setNative({ riderKg: 93, bikeKg: 9, ratio: GEAR_RATIOS[gear], ...BASE });
+  };
+  send();
+  let last = null;
+  let sumT = 0, sumA = 0, n = 0;
+  synced.addEventListener('data', (e) => { last = e.detail; });
+  for (let i = 0; i < minutes * 240; i++) {
+    const t = i * 250;
+    if (i % 32 === 31) { // zmiana biegu co 8 s: 15 ↔ 16
+      const ng = gear === 15 ? 16 : 15;
+      sync.onShift(t, GEAR_RATIOS[gear] * sync.k, GEAR_RATIOS[ng] * sync.k);
+      gear = ng;
+      send();
+    }
+    synced.tick();
+    plain.tick();
+    bike.step(last.power, 0, 0.25);
+    // Trenażer, który podaje prędkość z fizycznego przełożenia (niezależnie od biegu wirtualnego).
+    const kmh = physicalSpeed ? (synced.cadence / 60) * 3.3 * WHEEL * 3.6 : last.speedKmh;
+    if (sync.sample({ t, dt: 0.25, cadence: last.cadence, trainerKmh: kmh, sentRatio: GEAR_RATIOS[gear] * sync.k, appSpeed: bike.v, enabled })) send();
+    if (i >= minutes * 120) { sumT += last.speedKmh; sumA += bike.v * 3.6; n++; } // średnie z drugiej połowy jazdy
+  }
+  return { sync, synced, plain, trainerKmh: sumT / n, appKmh: sumA / n };
 }
 
-test('Zgodność z zegarkiem: trenażer z lżejszym oporem powietrza (0,6×) – opór dopasowany, prędkości równe', () => {
-  const { sm, trainerKmh, appKmh } = ride(0.6);
-  assert.ok(sm.scale > 1.35 && sm.scale < 1.65, `współczynnik ${sm.scale}`);
-  assert.ok(Math.abs(trainerKmh - appKmh) / appKmh < 0.03, `trenażer ${trainerKmh} vs aplikacja ${appKmh}`);
+test('Zegarek: trenażer liczy prędkość z przełożenia → potwierdzone przy zmianach biegów, prędkość = aplikacja, jazda bez zmian', () => {
+  const { sync, synced, plain, trainerKmh, appKmh } = ride();
+  assert.equal(sync.status, 'ok');
+  assert.ok(sync.k > 0.75 && sync.k < 0.92, `k ${sync.k}`);
+  assert.ok(Math.abs(trainerKmh - appKmh) / appKmh < 0.04, `trenażer ${trainerKmh} vs aplikacja ${appKmh}`);
+  assert.ok(Math.abs(synced.cadence - plain.cadence) < 0.5, `kadencja ${synced.cadence} vs ${plain.cadence}`); // ta sama jazda
+  assert.ok(plain.load().v * 3.6 > appKmh * 1.1); // bez przeliczenia trenażer (i zegarek) zawyża prędkość
 });
 
-test('Zgodność z zegarkiem: trenażer zgodny z fizyką – bez korekty', () => {
-  const { sm } = ride(1, 6);
-  assert.ok(Math.abs(sm.scale - 1) < 0.05, `współczynnik ${sm.scale}`);
+test('Zegarek: trenażer podaje prędkość z fizycznego przełożenia → „niemożliwe”, bez żadnych zmian', () => {
+  const { sync } = ride({ minutes: 2, physicalSpeed: true });
+  assert.equal(sync.status, 'no');
+  assert.equal(sync.k, 1);
 });
 
-test('Zgodność z zegarkiem: pomija podjazdy/przerwy (ok = false) i bardzo zmienną moc', () => {
-  const sm = new SpeedMatch();
-  for (let i = 0; i < 400; i++) sm.sample({ dt: 0.25, ok: i % 30 !== 0, trainerKmh: 45, power: 200, params: PARAMS });
-  assert.equal(sm.scale, 1); // okno 10 s nigdy się nie zapełnia
-  for (let i = 0; i < 400; i++) sm.sample({ dt: 0.25, ok: true, trainerKmh: 45, power: i % 8 < 4 ? 60 : 400, params: PARAMS });
-  assert.equal(sm.scale, 1);
+test('Zegarek: wyłączone w ustawieniach → przełożenie bez zmian', () => {
+  const { sync } = ride({ minutes: 2, enabled: false });
+  assert.equal(sync.status, 'ok');
+  assert.equal(sync.k, 1);
 });
 
 test('Sesja: dystans według trenażera (tyle zapisze zegarek) liczony obok dystansu aplikacji', () => {

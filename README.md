@@ -31,13 +31,16 @@ Darmowy symulator jazdy po trasie rowerowej **IRONMAN Hamburg** dla trenażera *
 
 W Garminie i na Stravie zgadzają się moc, tętno, kadencja i czas. **Dystans i prędkość zegarek bierze z trenażera**, a nie z aplikacji. Trenażer liczy prędkość własnym modelem oporu, który był lżejszy od fizyki aplikacji. W godzinnej jeździe przy 157 W zegarek zapisał 39,1 km (38,9 km/h), a aplikacja 31,7 km.
 
-**Zgodność z zegarkiem** (*Ustawienia → Ta sama prędkość w zegarku Garmin*, domyślnie włączone):
-- W trakcie jazdy na płaskim aplikacja porównuje prędkość trenażera z prędkością, jaką przy tej samej mocy daje jej fizyka.
-- Stopniowo dopasowuje opór powietrza wysyłany do trenażera, aż obie będą równe. Zwykle zajmuje to 1–3 minuty, a wynik zapamiętuje na kolejne jazdy.
-- Od tej chwili zegarek zapisuje tę samą prędkość i prawie ten sam dystans co aplikacja.
-- Przy tej samej mocy pojedziesz na lżejszym biegu (np. 15 zamiast 17–18), bo bieg i kadencja zaczynają pasować do prędkości jak na prawdziwym rowerze.
-- W podsumowaniu jazdy jest dystans „Zegarek Garmin”, więc od razu widać, czy się zgadza.
-- Mała różnica zostaje przy zakrętach: aplikacja zwalnia przed nimi, a trenażer nie hamuje.
+**Ta sama prędkość w zegarku** (*Ustawienia → Ta sama prędkość w zegarku Garmin*, domyślnie włączone):
+- Trenażer z natywnymi biegami liczy prędkość z kadencji i przełożenia, a opór z własnego modelu.
+- Aplikacja wysyła mu przełożenie przemnożone przez współczynnik i tak samo przeliczone opory: nachylenie i toczenie dzieli przez ten współczynnik, a opór powietrza przez jego sześcian.
+- Opór na korbie przy każdej kadencji zostaje dokładnie taki sam. Jazda, biegi i to, co czujesz w nogach, się nie zmieniają.
+- Zmienia się tylko prędkość, którą trenażer podaje zegarkowi: staje się prędkością z aplikacji, razem z podjazdami, zjazdami i zwalnianiem przed zakrętami. Ślad zakrętów jest trochę wygładzony.
+- Najpierw aplikacja sprawdza przy pierwszych zmianach biegów, czy trenażer naprawdę liczy prędkość z przełożenia. Wystarczą 3 zmiany, a wynik zapamiętuje.
+- Jeśli trenażer liczy prędkość inaczej, aplikacja niczego nie zmienia i pokazuje to w ustawieniach.
+- W podsumowaniu jazdy jest dystans „Zegarek Garmin”, więc od razu widać, czy się zgadza z zegarkiem i z aplikacją.
+
+Wgranie trasy na zegarek tego nie załatwi. Zegarek prowadzący trasę przejmuje sterowanie trenażerem, a z Zwift Cog jest tylko jedno fizyczne przełożenie. Do tego zegarek i tak bierze prędkość z trenażera.
 
 Przewyższenia zegarek nie zapisze. Trening w pomieszczeniu nie ma wysokości, a dodać ją mogą tylko aplikacje partnerskie Garmina (Zwift, Rouvy). Pełny profil i podjazdy są w aplikacji.
 
@@ -47,7 +50,7 @@ Przewyższenia zegarek nie zapisze. Trening w pomieszczeniu nie ma wysokości, a
 
 - **„+”** na prawej manetce = cięższy bieg, **„B”** na prawej i **„−”** na lewej = lżejszy. Przytrzymanie przycisku zmienia kilka biegów. Przyciski −/+ na ekranie działają zawsze.
 - **Zmiana biegu działa od razu, jak w Rouvy.** Aplikacja wysyła przełożenie do trenażera tym samym protokołem, którego używają Zwift i Rouvy (natywne wirtualne biegi KICKR CORE 2 z Zwift Cog), a opór zmienia sam trenażer.
-- Biegów jest 24, z takimi samymi przełożeniami jak w Zwift: od 0,75 do 5,49, bieg 12 = 2,40. Na płaskiej trasie w Hamburgu przy ~90 obr/min i 150–250 W będziesz jechać zwykle na biegach 14–19. Przełożenie widać pod numerem biegu.
+- Biegów jest 24, z takimi samymi przełożeniami jak w Zwift: od 0,75 do 5,49, bieg 12 = 2,40. Na płaskiej trasie w Hamburgu przy ~90 obr/min będziesz jechać głównie na biegach 17–22. Przełożenie widać pod numerem biegu.
 - Gdyby trenażer nie przyjmował natywnych biegów, aplikacja sama przejdzie na tryb awaryjny „przez nachylenie FTMS” i pokaże to w komunikacie. Tryb możesz też wybrać ręcznie: *Ustawienia → Zmiana biegów*.
 - **Nie aktualizuj firmware manetek** w aplikacji Zwift. Nowsze wersje mogą zablokować współpracę z innymi aplikacjami.
 - **Obie manetki naraz:** łączysz je osobno. Lewa przekazuje też naciśnięcia prawej, więc to samo naciśnięcie przychodzi dwa razy. Aplikacja liczy je raz.
@@ -135,7 +138,7 @@ npm run build:route  # przebudowa profilu z oficjalnego GPX (tools/source/, poza
     - `routeFile.js`: odczyt GPX/TCX (bez bibliotek),
     - `routeImport.js`: rozpoznanie trasy, wysokości z Open-Meteo, budowa profilu,
     - `routeMath.js`: geometria, pętle, czyszczenie wysokości, zakręty, podjazdy,
-    - `speedMatch.js`: dopasowanie oporu, żeby prędkość trenażera (zapisywana przez zegarek) = prędkość aplikacji,
+    - `garminSpeed.js`: ta sama prędkość w zegarku co w aplikacji – przeliczenie przełożenia bez zmiany oporu,
   - `js/routeLibrary.js`: lista tras (wbudowany Hamburg + trasy z plików w localStorage),
   - `js/ui/`: wykresy profilu i formatowanie,
   - `route/hamburg.json`: profil wysokości jednej pętli (co 25 m) i liczba pętli.
