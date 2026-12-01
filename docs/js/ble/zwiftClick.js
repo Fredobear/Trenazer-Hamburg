@@ -8,10 +8,12 @@
 //    w Zwift Ride): prawa „+” = bit 12, „B” = bit 5 (A = 4, Y = 6, Z = 7); lewa „−” = bit 8.
 //    Lewa przekazuje też naciśnięcia prawej, więc przy dwóch połączonych ta sama zmiana przychodzi dwa razy,
 //  - lewa bez odblokowania w aplikacji Zwift po ~60 s przechodzi w blokadę (stan ff 05 00 ea 05 …, pole 2 = 1,
-//    albo prośba o odblokowanie ff 03 …) i przestaje wysyłać przyciski. Polecenie 0x18 restartuje manetkę
-//    i daje kolejną minutę – robimy to sami, gdy nie naciskasz przycisków (przerwa ~1–2 s),
+//    albo prośba o odblokowanie ff 03 …) i przestaje wysyłać przyciski, choć połączenie zostaje.
+//    Lewej NIGDY nie rozłączamy ani nie restartujemy: restart (0x18) zdarzał się w trakcie jazdy, a po nim
+//    manetka potrafiła już nie wrócić (manetka przyjmuje tylko jedno połączenie; trenażer z KICKR Bridge
+//    albo inna aplikacja mogą ją wtedy przejąć). Zablokowaną lewą pokazujemy, a lżejszy bieg daje „B” na prawej,
 //  - prawa usypia ~60 s po połączeniu / ostatnim naciśnięciu: podtrzymujemy ją „RideOn” co 3 s, a jeśli to
-//    nie wystarcza, odnawiamy połączenie co 50 s bez naciśnięć (tak jak wcześniej).
+//    nie wystarcza, odnawiamy połączenie co 50 s bez naciśnięć; gdy po odnowieniu nie wróci w 8 s – koniec odnowień.
 import { BleDevice } from './device.js';
 import { uuid16, bytesOf, toHex, protoVarints, bitSet, writeWithoutResponse } from './bytes.js';
 import { log } from '../util/log.js';
@@ -22,7 +24,6 @@ const CH_ASYNC = '00000002-19ca-4651-86e5-fa29dcdd09d1';
 const CH_SYNC_RX = '00000003-19ca-4651-86e5-fa29dcdd09d1';
 const CH_SYNC_TX = '00000004-19ca-4651-86e5-fa29dcdd09d1';
 export const RIDE_ON = new Uint8Array([0x52, 0x69, 0x64, 0x65, 0x4f, 0x6e]); // "RideOn"
-export const REBOOT = new Uint8Array([0x18]);
 const STATUS_HEADER = [0xff, 0x05, 0x00, 0xea, 0x05];
 
 export const BIT_PLUS = 12;
@@ -81,7 +82,7 @@ export class ZwiftClick extends BleDevice {
     this.now = now;
     this.peer = null; // druga manetka
     this.side = null; // 'left' | 'right' | null
-    this.lockable = false; // lewa bez odblokowania Zwift: blokuje się po ~60 s
+    this.locked = false; // lewa bez odblokowania Zwift: połączona, ale nie wysyła przycisków
     this.keepAliveOk = null; // false = samo podtrzymanie nie wystarcza → odnawiamy połączenie co 50 s
     this.battery = null;
     this.renewing = false; // trwa planowe odnowienie / restart (bez komunikatu o rozłączeniu)
@@ -89,9 +90,7 @@ export class ZwiftClick extends BleDevice {
     this.connectedAt = 0;
     this.lastActivity = 0;
     this.lastPress = 0;
-    this.restarts = 0;
-    this.quickLocks = 0;
-    this.gaveUp = false;
+    this.noRenew = false; // odnowienie raz się nie udało – w tej jeździe już nie rozłączamy
     this.rx = null;
     this.kaCount = 0;
     this.btn = { up: { pressed: false, repeatAt: 0 }, down: { pressed: false, repeatAt: 0 } };
@@ -127,9 +126,8 @@ export class ZwiftClick extends BleDevice {
   attach(device) {
     if (this.device !== device) {
       this.side = null;
-      this.lockable = false;
-      this.gaveUp = false;
-      this.quickLocks = 0;
+      this.locked = false;
+      this.noRenew = false;
       this.battery = null;
       this.keepAliveOk = this.store?.load('click.renew', {})?.[device.id] ? false : null;
     }
@@ -156,10 +154,17 @@ export class ZwiftClick extends BleDevice {
     this.dispatchEvent(new CustomEvent('state', { detail: this.state }));
   }
 
+  /** Planowe odnowienie nie wróciło w 8 s: więcej nie rozłączamy i dajemy znać. */
+  renewTimedOut() {
+    this.noRenew = true;
+    log(`${this.displayName}: nie wróciła po odnowieniu połączenia – w tej jeździe już jej nie rozłączam`);
+    this.dispatchEvent(new CustomEvent('warning', { detail: `${this.displayName} nie wróciła – naciśnij na niej przycisk albo dotknij „Manetki”.` }));
+  }
+
   /** Utrata połączenia: czy prawa zasnęła mimo podtrzymania (wtedy przechodzimy na odnawianie co 50 s). */
   onLost() {
     this.resetButtons();
-    if (this.renewing || this.userDisconnect || this.lockable || this.keepAliveOk === false) return;
+    if (this.renewing || this.userDisconnect || this.side === 'left' || this.keepAliveOk === false) return;
     const idle = this.now() - Math.max(this.lastActivity, this.connectedAt);
     if (idle >= 50000 && idle <= 80000) {
       this.keepAliveOk = false;
@@ -190,10 +195,10 @@ export class ZwiftClick extends BleDevice {
       }
     } else if (msg.type === 'status') {
       this.setSide('left'); // tylko lewa wysyła stan blokady
-      if (msg.locked) this.onLocked();
+      this.setLocked(msg.locked);
     } else if (msg.type === 'unlock') {
       this.setSide('left');
-      this.onLocked();
+      this.setLocked(true);
     } else if (msg.type === 'unknown') {
       const b = bytesOf(value);
       if (!this.seenUnknown.has(b[0])) {
@@ -211,28 +216,21 @@ export class ZwiftClick extends BleDevice {
     this.dispatchEvent(new CustomEvent('side', { detail: side }));
   }
 
-  /** Lewa przestała wysyłać przyciski (brak odblokowania Zwift) – restart daje kolejną minutę. */
-  onLocked() {
-    if (this.renewing || this.gaveUp || this.state !== 'on') return;
-    const after = this.now() - this.connectedAt;
-    this.quickLocks = after < 10000 ? this.quickLocks + 1 : 0;
-    if (this.quickLocks >= 3) {
-      this.gaveUp = true;
-      log(`${this.displayName}: blokuje się zaraz po restarcie – przerywam restarty`);
-      this.dispatchEvent(new CustomEvent('warning', { detail: 'Lewa manetka jest zablokowana. Połącz ją raz w aplikacji Zwift (10–30 s), zamknij Zwift i połącz ponownie tutaj.' }));
-      return;
-    }
-    if (!this.lockable) {
-      this.lockable = true;
-      log(`${this.displayName}: blokada Zwift po ${Math.round(after / 1000)} s – od teraz restartuję ją co ~50 s, gdy nie naciskasz przycisków (przerwa 1–2 s)`);
-      this.dispatchEvent(new CustomEvent('lockable'));
-    }
-    this.reboot('blokada');
+  /** Lewa zablokowana (brak odblokowania w Zwift): zostaje połączona, ale nie wysyła przycisków. */
+  setLocked(locked) {
+    if (this.locked === locked) return;
+    this.locked = locked;
+    const after = Math.round((this.now() - this.connectedAt) / 1000);
+    log(locked
+      ? `${this.displayName}: zablokowana po ${after} s (brak odblokowania w aplikacji Zwift) – lżejszy bieg: „B” na prawej`
+      : `${this.displayName}: znowu wysyła przyciski`);
+    this.dispatchEvent(new CustomEvent('locked', { detail: locked }));
   }
 
   onButtons(bitmap) {
     if (leftOnlyPressed(bitmap)) this.setSide('left');
     const { up, down } = shiftButtons(bitmap);
+    if ((up || down) && this.locked) this.setLocked(false); // przyciski dochodzą – nie jest zablokowana
     if (up || down) this.lastActivity = this.lastPress = this.now();
     this.handleButton('up', up, +1);
     this.handleButton('down', down, -1);
@@ -270,11 +268,11 @@ export class ZwiftClick extends BleDevice {
 
   tick() {
     const now = this.now();
-    if (this.renewing && now - this.renewStarted > 20000) {
-      // Manetka nie wróciła po restarcie / odnowieniu – pokaż prawdziwy stan, ponawianie trwa dalej.
+    if (this.renewing && now - this.renewStarted > 8000) {
+      // Manetka nie wróciła po odnowieniu – pokaż prawdziwy stan; ponawianie trwa dalej, odnowień już nie będzie.
       this.renewing = false;
       this.silentReconnect = false;
-      log(`${this.displayName}: nie wraca po odnowieniu połączenia – ponawiam`);
+      this.renewTimedOut();
       this.dispatchEvent(new CustomEvent('state', { detail: this.state }));
     }
     if (this.state !== 'on' || this.renewing) return;
@@ -283,10 +281,8 @@ export class ZwiftClick extends BleDevice {
       this.keepAlive();
     }
     if (now - this.lastPress < QUIET_MS) return;
-    if (this.lockable && !this.gaveUp) {
-      const elapsed = now - this.connectedAt;
-      if (elapsed >= RENEW_MS && !this.peerBusy(elapsed)) this.reboot('planowy');
-    } else if (this.keepAliveOk === false) {
+    // Odnawiamy tylko prawą (lewej nigdy) i tylko wtedy, gdy mimo podtrzymania zasypia.
+    if (this.keepAliveOk === false && this.side !== 'left' && !this.locked && !this.noRenew) {
       const elapsed = now - Math.max(this.lastActivity, this.connectedAt);
       if (elapsed >= RENEW_MS && !this.peerBusy(elapsed)) this.renew();
     }
@@ -303,31 +299,9 @@ export class ZwiftClick extends BleDevice {
     this.silentReconnect = true;
   }
 
-  /** Restart manetki poleceniem 0x18; manetka sama się rozłącza, a my łączymy ją ponownie. */
-  async reboot(why) {
-    if (this.renewing || this.state !== 'on') return;
-    this.beginRenew();
-    this.restarts++;
-    if (this.restarts <= 2 || this.restarts % 20 === 0) log(`${this.displayName}: restart (${why}), łącznie ${this.restarts}`);
-    try {
-      await writeWithoutResponse(this.rx, REBOOT);
-    } catch {
-      this.renewing = false;
-      this.renew();
-      return;
-    }
-    // Gdyby manetka się nie rozłączyła – rozłącz i połącz ponownie.
-    setTimeout(() => {
-      if (this.renewing && this.state === 'on' && this.device?.gatt.connected) {
-        this.renewing = false;
-        this.renew();
-      }
-    }, 2500);
-  }
-
   /** Odnowienie połączenia (rozłącz i połącz) – prawa nie zdąży zasnąć. */
   renew() {
-    if (this.renewing || this.state !== 'on') return;
+    if (this.renewing || this.state !== 'on' || this.side === 'left' || this.noRenew) return;
     this.beginRenew();
     try { this.device.gatt.disconnect(); } catch { this.renewing = false; this.silentReconnect = false; return; }
     // Gdyby przeglądarka nie zgłosiła rozłączenia wywołanego przez nas – obsłuż je ręcznie.
@@ -360,7 +334,7 @@ export class ZwiftClickPair extends EventTarget {
     for (const u of this.units) {
       u.addEventListener('shift', (e) => this.onShift(u, e.detail));
       u.addEventListener('side', () => { this.inferSides(u); this.changed(); });
-      for (const t of ['state', 'battery', 'lockable']) u.addEventListener(t, () => this.changed());
+      for (const t of ['state', 'battery', 'locked']) u.addEventListener(t, () => this.changed());
       u.addEventListener('warning', (e) => this.dispatchEvent(new CustomEvent('warning', { detail: e.detail })));
     }
   }

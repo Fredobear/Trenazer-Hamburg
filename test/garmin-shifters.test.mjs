@@ -5,7 +5,7 @@ import { DemoTrainer } from '../docs/js/sim/demo.js';
 import { DEFAULT_PARAMS, BikePhysics } from '../docs/js/sim/physics.js';
 import { GEAR_RATIOS, WHEEL } from '../docs/js/sim/gears.js';
 import { RideSession } from '../docs/js/sim/session.js';
-import { ZwiftClick, ZwiftClickPair, parseZwiftMessage, RIDE_ON, REBOOT } from '../docs/js/ble/zwiftClick.js';
+import { ZwiftClick, ZwiftClickPair, parseZwiftMessage, RIDE_ON } from '../docs/js/ble/zwiftClick.js';
 
 // ---------- Ta sama prędkość w zegarku Garmin (bez zmiany oporu) ----------
 // Parametry z jazdy użytkownika: 93 kg + 9 kg, pozycja czasowa.
@@ -141,7 +141,11 @@ function fakeClick(id) {
     name: 'Zwift Click',
     gatt: {
       connected: false,
-      connect: async () => { device.gatt.connected = true; return server; },
+      connect: async () => {
+        if (device.offline) throw new Error('urządzenie niedostępne');
+        device.gatt.connected = true;
+        return server;
+      },
       disconnect: () => {
         if (!device.gatt.connected) return;
         device.gatt.connected = false;
@@ -189,11 +193,13 @@ test('Zwift Click v2: stan blokady lewej manetki (ff 05 00 ea 05 …)', () => {
   assert.equal(parseZwiftMessage(Uint8Array.from([0xff, 0x05, 0x01])).type, 'ignore');
 });
 
-test('Dwie manetki: obie połączone osobno; blokada lewej → restart 0x18, druga rozpoznana jako prawa', async () => {
+test('Dwie manetki: blokada lewej → zostaje połączona, bez restartu ani rozłączenia; widać stan „zablokowana”', async () => {
   const { pair, clock } = await pairWithClock();
   const [a, b] = pair.units;
   const fa = await connectUnit(a, 'L');
   await connectUnit(b, 'P');
+  const locks = [];
+  a.addEventListener('locked', (e) => locks.push(e.detail));
   assert.equal(pair.connectedCount, 2);
   assert.deepEqual(fa.writes[0], ['rx', Array.from(RIDE_ON)]);
   clock.t += 61000;
@@ -201,37 +207,38 @@ test('Dwie manetki: obie połączone osobno; blokada lewej → restart 0x18, dru
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(a.side, 'left');
   assert.equal(b.side, 'right');
-  assert.equal(a.lockable, true);
-  assert.equal(a.renewing, true); // trwa restart – na ekranie nadal „połączona”
-  assert.deepEqual(fa.writes.at(-1), ['rx', Array.from(REBOOT)]);
-  assert.equal(ZwiftClickPair.unitState(a), 'on');
+  assert.equal(a.locked, true);
+  assert.deepEqual(locks, [true]);
+  assert.equal(a.renewing, false);
+  assert.equal(fa.device.gatt.connected, true); // nadal połączona
+  assert.ok(!fa.writes.some(([, d]) => d.length === 1)); // żadnego polecenia restartu
   assert.equal(a.displayName, 'Lewa manetka');
   assert.equal(b.displayName, 'Prawa manetka');
+  // Po odblokowaniu (np. w aplikacji Zwift) przyciski znów dochodzą – stan wraca do normalnego.
+  fa.notify('async', buttons([8]));
+  assert.equal(a.locked, false);
+  assert.deepEqual(locks, [true, false]);
 });
 
-test('Lewa manetka: planowy restart po 50 s, gdy nie naciskasz; czeka, gdy prawa właśnie się odnawia', async () => {
-  const { pair, clock } = await pairWithClock();
+test('Lewa manetka: nigdy nie rozłączana ani restartowana – także po wielu minutach i blokadach', async () => {
+  const { pair, clock, store } = await pairWithClock();
   const [a, b] = pair.units;
   const fa = await connectUnit(a, 'L');
   await connectUnit(b, 'P');
-  a.lockable = true;
   a.setSide('left');
-  clock.t += 30000;
-  a.tick();
-  assert.ok(!fa.writes.some(([, d]) => d[0] === 0x18)); // za wcześnie
-  clock.t += 21000;
-  fa.notify('async', buttons([8])); // naciśnięcie „−” tuż przed – nie przerywaj
-  fa.notify('async', buttons([]));
-  a.tick();
-  assert.ok(!fa.writes.some(([, d]) => d[0] === 0x18));
-  clock.t += 2000;
-  b.renewing = true; // prawa właśnie odnawia połączenie
-  a.tick();
-  assert.ok(!fa.writes.some(([, d]) => d[0] === 0x18));
-  b.renewing = false;
-  a.tick();
+  a.keepAliveOk = false; // nawet gdyby aplikacja uznała, że zasypia
+  store.save('click.renew', { L: true });
+  for (let m = 0; m < 10; m++) {
+    clock.t += 60000;
+    if (m % 2) fa.notify('async', status(true));
+    for (let i = 0; i < 5; i++) a.tick();
+  }
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(fa.writes.at(-1), ['rx', [0x18]]);
+  assert.equal(fa.device.gatt.connected, true);
+  assert.equal(a.renewing, false);
+  assert.ok(!fa.writes.some(([, d]) => d.length === 1));
+  a.renew(); // także wywołane wprost – nic nie robi
+  assert.equal(fa.device.gatt.connected, true);
 });
 
 test('Manetki: podtrzymanie „RideOn” co 3 s', async () => {
@@ -263,6 +270,34 @@ test('Prawa manetka: zasnęła mimo podtrzymania → zapamiętane, potem odnawia
   clearInterval(again.timer);
   again.attach(fakeClick('P1').device);
   assert.equal(again.keepAliveOk, false);
+});
+
+test('Prawa manetka: gdy po odnowieniu nie wróci w 8 s – ostrzeżenie i koniec odnowień w tej jeździe', async () => {
+  const { pair, clock } = await pairWithClock();
+  const u = pair.units[0];
+  const warnings = [];
+  pair.addEventListener('warning', (e) => warnings.push(e.detail));
+  const f = await connectUnit(u, 'P2');
+  u.keepAliveOk = false;
+  clock.t += 51000;
+  f.device.offline = true; // po rozłączeniu już nie wraca (np. przejęta przez inne urządzenie)
+  u.tick();
+  assert.equal(u.renewing, true);
+  clock.t += 9000;
+  u.tick();
+  assert.equal(u.renewing, false);
+  assert.equal(u.noRenew, true);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /nie wróciła/);
+  // Wróciła (np. po naciśnięciu przycisku) – ale odnowień już nie ma.
+  f.device.offline = false;
+  await u.connect();
+  assert.equal(u.state, 'on');
+  clock.t += 60000;
+  u.tick();
+  assert.equal(u.renewing, false);
+  assert.equal(f.device.gatt.connected, true);
+  u.disconnect();
 });
 
 test('Dwie manetki: ta sama zmiana od obu (lewa przekazuje prawą) liczy się raz, szybkie podwójne naciśnięcie dwa razy', async () => {

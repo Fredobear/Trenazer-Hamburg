@@ -25,7 +25,7 @@ Darmowy symulator jazdy po trasie rowerowej **IRONMAN Hamburg** dla trenażera *
 5. Połącz sprzęt:
    - „Trenażer” → wybierz KICKR. Po chwili pojawi się komunikat „natywne biegi – zmiana biegu działa od razu”,
    - „Tętno” → wybierz pulsometr Garmina. Może być jednocześnie połączony z zegarkiem (przez ANT+) i z aplikacją (przez Bluetooth),
-   - „Manetki” → połącz obie, jedną po drugiej: naciśnij przycisk na manetce, żeby się obudziła, i wybierz „Zwift Click” (nie trenażer). Potem to samo z drugą. W ustawieniach są dwie osobne pozycje, a aplikacja sama rozpozna, która jest lewa, a która prawa.
+   - „Manetki” → połącz obie, jedną po drugiej: naciśnij przycisk na manetce, żeby się obudziła, i wybierz „Zwift Click” (nie trenażer). Potem to samo z drugą. W ustawieniach są dwie osobne pozycje, a aplikacja sama rozpozna, która jest lewa, a która prawa. **Prawa sama wystarczy do jazdy:** „+” = cięższy bieg, „B” = lżejszy.
 6. Na zegarku Garmina uruchom aktywność **Rower stacjonarny / Jazda wirtualna**. Pulsometr i KICKR paruj z zegarkiem. To zegarek zapisuje trening dla Garmina. Nie włączaj na zegarku sterowania trenażerem (ustawianie oporu, mocy, trasy), bo wtedy zegarek przejmie opór i biegi z aplikacji przestaną działać.
 7. Naciśnij **Start** w aplikacji. Po mecie zapisz aktywność na zegarku. Trafi do Garmin Connect (liczy się do Training Status) i automatycznie na Stravę.
 
@@ -54,13 +54,23 @@ Przewyższenia zegarek nie zapisze. Trening w pomieszczeniu nie ma wysokości, a
 - Gdyby trenażer nie przyjmował natywnych biegów, aplikacja sama przejdzie na tryb awaryjny „przez nachylenie FTMS” i pokaże to w komunikacie. Tryb możesz też wybrać ręcznie: *Ustawienia → Zmiana biegów*.
 - **Nie aktualizuj firmware manetek** w aplikacji Zwift. Nowsze wersje mogą zablokować współpracę z innymi aplikacjami.
 - **Obie manetki naraz:** łączysz je osobno. Lewa przekazuje też naciśnięcia prawej, więc to samo naciśnięcie przychodzi dwa razy. Aplikacja liczy je raz.
-- **Lewa** bez odblokowania w aplikacji Zwift blokuje się po ok. minucie i przestaje wysyłać przyciski. Aplikacja restartuje ją wtedy sama, a później co ok. 50 s, zawsze w chwili, gdy nie naciskasz przycisków. Przerwa trwa 1–2 s i ikona zostaje zielona. W tej chwili lżejszy bieg zmienisz „B” na prawej. Jeśli raz dziennie połączysz manetki w aplikacji Zwift (10–30 s, potem zamknij Zwift), lewa działa bez restartów przez ok. dobę.
-- **Prawa** zasypia po minucie bez naciśnięć. Aplikacja podtrzymuje ją krótkim sygnałem co 3 s. Gdyby to nie wystarczyło, sama przejdzie na odnawianie połączenia co 50 s bez naciśnięć i zapamięta to dla tej manetki.
+- **Lewa** bez odblokowania w aplikacji Zwift po ok. minucie przestaje wysyłać przyciski, choć zostaje połączona. Aplikacja **nigdy jej nie rozłącza ani nie restartuje**.
+  - Wcześniejsza wersja restartowała ją co minutę. 1 grudnia 2026 po jednym z restartów lewa już nie wróciła i nie dało się zrzucić biegu.
+  - Manetka przyjmuje tylko jedno połączenie, więc gdy jest odłączona, może ją przejąć inne urządzenie, np. trenażer z funkcją KICKR Bridge.
+  - Zablokowana lewa ma żółtą kropkę, a u góry pojawia się pasek: lżejszy bieg zmieniasz wtedy **„B” na prawej**.
+- **Odblokowanie lewej na ok. dobę** (czasem dłużej):
+  1. Otwórz pełną aplikację Zwift (nie Companion).
+  2. Połącz trenażer i obie manetki **bezpośrednio**, nie przez trenażer (bez ikony trenażera przy manetce).
+  3. Zostaw je połączone przez 3 minuty.
+  4. Zamknij Zwift całkowicie i dopiero wtedy otwórz trenażer w Bluefy.
+- Rouvy obsługuje Click v2 oficjalnie (z odblokowaniem Zwift), dlatego tam lewa działa bez tego kroku.
+- **Prawa** zasypia po minucie bez naciśnięć. Aplikacja podtrzymuje ją krótkim sygnałem co 3 s. Jeśli mimo to zaśnie, aplikacja przejdzie na odnawianie połączenia co 50 s bez naciśnięć. Gdyby po odnowieniu prawa nie wróciła w 8 s, aplikacja więcej jej w tej jeździe nie rozłącza i od razu o tym informuje.
+- **Gdy manetka nie działa** (rozłączona dłużej niż 5 s albo zablokowana), u góry ekranu pojawia się pasek z instrukcją, co nacisnąć, i przyciskiem „Połącz”. Przyciski −/+ na ekranie działają zawsze.
 
 ## Gdy coś się rozłącza
 
 - Krótkie przerwy aplikacja wznawia sama, zwykle w 1–2 s. Tętno zostaje wtedy na ekranie do 15 s.
-- W ustawieniach przy urządzeniu widać liczbę przerw w połączeniu, a w *Diagnostyce* dokładny czas każdej przerwy i powrotu. Przy problemie użyj „Kopiuj dziennik” i wklej go Claude'owi.
+- W ustawieniach przy urządzeniu widać liczbę przerw w połączeniu, a w *Diagnostyce* dokładny czas każdej przerwy i powrotu. Dziennik zapisuje się w telefonie, więc po zamknięciu i ponownym otwarciu aplikacji widać też poprzednią jazdę. Przy problemie użyj „Kopiuj dziennik” i wklej go Claude'owi.
 - Pulsometr może mieć ograniczoną liczbę połączeń Bluetooth. Jeśli zegarek łączy się z nim przez Bluetooth, może zabierać połączenie telefonowi. Lepiej, żeby zegarek używał ANT+: w ustawieniach czujników zegarka sprawdź typ połączenia pulsometru.
 
 ## Trasa

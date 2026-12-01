@@ -43,6 +43,10 @@ button { font: inherit; color: inherit; }
 .banner.info { background: #12263d; color: #cfe3ff; font-size: 13px; }
 .banner:not([hidden]) + .topbar { padding-top: 6px; }
 .banner-x { margin-left: auto; flex: none; background: none; border: 0; color: inherit; font-size: 18px; padding: 2px 6px; cursor: pointer; }
+.banner.warn { background: #4a2a06; color: #ffe0a3; }
+.banner-act { flex: none; margin-left: auto; background: #ffe0a3; color: #3a2006; border: 0; border-radius: 10px; padding: 6px 12px; font-weight: 700; cursor: pointer; }
+.banner-act + .banner-x { margin-left: 0; }
+.chip .dot[data-state="warn"] { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
 
 /* Pasek górny */
 .topbar {

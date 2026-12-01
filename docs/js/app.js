@@ -16,7 +16,7 @@ import { ZwiftClickPair } from './ble/zwiftClick.js';
 import { drawFullProfile, drawAhead, gradeColor } from './ui/profile.js';
 import { fmt, fmtTime, fmtGrade } from './ui/format.js';
 import { load, save, remove } from './util/storage.js';
-import { log, getLog, onLog } from './util/log.js';
+import { log, getLog, onLog, flushLog } from './util/log.js';
 
 const $ = (id) => document.getElementById(id);
 const POSITIONS = { tt: 0.25, drops: 0.30, hoods: 0.36 };
@@ -364,7 +364,7 @@ function createDevices() {
 }
 
 clicks.addEventListener('shift', (e) => shift(e.detail));
-clicks.addEventListener('state', renderChips);
+clicks.addEventListener('state', () => { renderChips(); updateBanner(); });
 clicks.addEventListener('warning', (e) => toast(e.detail, 6000));
 
 async function choose(dev) {
@@ -385,7 +385,7 @@ function deviceState(dev) {
 function renderChips() {
   $('chip-trainer').dataset.state = deviceState(trainer);
   $('chip-hrm').dataset.state = deviceState(hrm);
-  clicks.units.forEach((u, i) => { $(`dot-click-${i}`).dataset.state = deviceState(u); });
+  clicks.units.forEach((u, i) => { $(`dot-click-${i}`).dataset.state = u.locked && deviceState(u) === 'on' ? 'warn' : deviceState(u); });
   const txt = (dev, fem = false) => {
     const st = deviceState(dev);
     if (st === 'connecting') return 'łączenie…';
@@ -400,7 +400,7 @@ function renderChips() {
   clicks.units.forEach((u, i) => {
     $(`m-click-${i}-title`).textContent = u.displayName;
     $(`m-click-${i}`).textContent = txt(u, true) + (u.battery != null ? `, bateria ${u.battery}%` : '') +
-      (u.lockable && deviceState(u) === 'on' ? ', restart co minutę (bez odblokowania Zwift)' : '');
+      (u.locked && deviceState(u) === 'on' ? ', zablokowana (brak odblokowania w aplikacji Zwift) – lżejszy bieg: „B” na prawej' : '');
     $(`m-btn-click-${i}`).textContent = deviceState(u) === 'off' ? 'Połącz' : 'Rozłącz';
   });
 }
@@ -584,6 +584,7 @@ function render(now, cur) {
     drawAhead($('c-ahead'), route, d);
     drawFullProfile($('c-profile'), route, d);
     $('m-diag').textContent = diagText();
+    updateBanner();
     if ($('menu').open) $('m-match').textContent = matchText();
   }
 }
@@ -756,9 +757,9 @@ async function requestWakeLock() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && session.state === 'running') requestWakeLock();
-  if (document.visibilityState === 'hidden') autosave(); // np. połączenie telefoniczne, zamknięcie Bluefy
+  if (document.visibilityState === 'hidden') { autosave(); flushLog(); } // np. połączenie telefoniczne, zamknięcie Bluefy
 });
-window.addEventListener('pagehide', () => autosave());
+window.addEventListener('pagehide', () => { autosave(); flushLog(); });
 
 // ---------- Komunikaty ----------
 let toastTimer = null;
@@ -928,23 +929,69 @@ function bindUi() {
   window.addEventListener('orientationchange', () => { lastDraw = 0; setTimeout(() => { lastDraw = 0; }, 500); });
 }
 
+// ---------- Ostrzeżenie o manetkach ----------
+// Manetka wybrana przez użytkownika, a niepołączona dłużej niż 5 s, albo zablokowana lewa: widoczny pasek u góry
+// z tym, co zrobić w trakcie jazdy (lżejszy bieg przyciskiem B na prawej, −/+ na ekranie, ponowne połączenie).
+const clickLostAt = [0, 0];
+const alertDismissed = new Set();
+
+function clickAlert() {
+  const now = Date.now();
+  const ok = (u) => u && deviceState(u) === 'on' && !u.locked;
+  const problems = [];
+  clicks.units.forEach((u, i) => {
+    const down = u.device && !u.userDisconnect && deviceState(u) !== 'on';
+    clickLostAt[i] = down ? clickLostAt[i] || now : 0;
+    if (clickLostAt[i] && now - clickLostAt[i] > 5000) problems.push({ u, i, kind: 'lost' });
+    else if (u.locked && deviceState(u) === 'on') problems.push({ u, i, kind: 'locked' });
+  });
+  for (const k of [...alertDismissed]) if (!problems.some((p) => `${p.i}:${p.kind}` === k)) alertDismissed.delete(k);
+  const p = problems.find((x) => !alertDismissed.has(`${x.i}:${x.kind}`));
+  if (!p) return null;
+  const other = p.u.peer;
+  const rightOk = ok(other) && other.side !== 'left';
+  let fix;
+  if (p.u.side === 'left' && rightOk) fix = 'Lżejszy bieg: przycisk <b>B</b> na prawej manetce albo − na ekranie.';
+  else if (p.u.side === 'right' && ok(other)) fix = 'Cięższy bieg: + na ekranie.';
+  else fix = 'Biegi zmienisz przyciskami −/+ na ekranie.';
+  const name = p.u.displayName;
+  const html = p.kind === 'locked'
+    ? `<span><b>${name} zablokowana</b> – bez odblokowania w aplikacji Zwift nie wysyła przycisków. ${fix}</span>`
+    : `<span><b>${name} rozłączona.</b> Naciśnij na niej przycisk – połączy się sama. ${fix}</span>` +
+      `<button type="button" class="banner-act" id="banner-connect">Połącz</button>`;
+  return { key: `${p.i}:${p.kind}`, html, unit: p.u };
+}
+
+let bannerKey = '';
 function updateBanner() {
   const b = $('banner');
   const was = !b.hidden;
-  b.classList.remove('info');
+  let key = '', html = '', cls = '', alert = null;
   if (!navigator.bluetooth && !settings.demo) {
-    b.innerHTML = 'Ta przeglądarka nie obsługuje Bluetooth. Na iPhonie otwórz tę stronę w darmowej aplikacji <b>Bluefy</b> (App Store). Bez sprzętu możesz włączyć <b>tryb demo</b> w ustawieniach (☰).';
-    b.hidden = false;
+    key = 'nobt';
+    html = 'Ta przeglądarka nie obsługuje Bluetooth. Na iPhonie otwórz tę stronę w darmowej aplikacji <b>Bluefy</b> (App Store). Bez sprzętu możesz włączyć <b>tryb demo</b> w ustawieniach (☰).';
+  } else if ((alert = clickAlert())) {
+    key = `click:${alert.key}`;
+    cls = 'warn';
+    html = alert.html + '<button type="button" class="banner-x" id="banner-x" aria-label="Ukryj">✕</button>';
   } else if (isIos() && navigator.bluetooth && !isStandalone() && !fsActive() && !load('hint.full', false)) {
     // Jednorazowa podpowiedź: jak ukryć pasek Bluefy i dodać ikonę na ekran początkowy.
-    b.classList.add('info');
-    b.innerHTML = '<span>Bez paska przeglądarki: w Bluefy dotknij <b>☰</b> w prawym dolnym rogu → <b>Pełny ekran</b>. ' +
+    key = 'hint';
+    cls = 'info';
+    html = '<span>Bez paska przeglądarki: w Bluefy dotknij <b>☰</b> w prawym dolnym rogu → <b>Pełny ekran</b>. ' +
       'Ikona na ekranie początkowym: ☰ tutaj → „Jak aplikacja”.</span>' +
       '<button type="button" class="banner-x" id="banner-x" aria-label="Zamknij podpowiedź">✕</button>';
-    b.hidden = false;
-    $('banner-x').addEventListener('click', () => { save('hint.full', true); updateBanner(); });
-  } else {
-    b.hidden = true;
+  }
+  if (key !== bannerKey) {
+    bannerKey = key;
+    b.className = cls ? `banner ${cls}` : 'banner';
+    b.innerHTML = html;
+    b.hidden = !key;
+    if (key === 'hint') $('banner-x').addEventListener('click', () => { save('hint.full', true); updateBanner(); });
+    if (alert) {
+      $('banner-x').addEventListener('click', () => { alertDismissed.add(alert.key); updateBanner(); });
+      $('banner-connect')?.addEventListener('click', () => choose(alert.unit).then(updateBanner));
+    }
   }
   if (was !== !b.hidden) lastDraw = 0; // zmiana wysokości – narysuj wykresy od nowa
 }
