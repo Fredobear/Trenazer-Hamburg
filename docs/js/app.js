@@ -6,6 +6,7 @@ import { RouteLibrary, DEFAULT_ROUTE } from './routeLibrary.js';
 import { MAX_GRADE } from './sim/routeMath.js';
 import { BikePhysics, DEFAULT_PARAMS } from './sim/physics.js';
 import { GarminSpeedSync, transformNative } from './sim/garminSpeed.js';
+import { BridgeRecorder, BRIDGE_STEPS, VERDICT_TEXT } from './sim/bridgeTest.js';
 import { GEAR_RATIOS, DEFAULT_GEAR, clampGear } from './sim/gears.js';
 import { TrainerControl } from './sim/trainerControl.js';
 import { RideSession } from './sim/session.js';
@@ -904,6 +905,7 @@ function bindUi() {
     }
   });
   $('m-btn-history').addEventListener('click', showHistory);
+  $('m-btn-bridge').addEventListener('click', runBridgeTest);
   $('m-btn-copy').addEventListener('click', async () => {
     const text = getLog();
     try { await navigator.clipboard.writeText(text); toast('Skopiowano dziennik'); } catch {
@@ -927,6 +929,56 @@ function bindUi() {
   window.addEventListener('resize', () => { lastDraw = 0; });
   // Po obróceniu telefonu iOS zmienia wymiary z opóźnieniem – narysuj wykresy jeszcze raz.
   window.addEventListener('orientationchange', () => { lastDraw = 0; setTimeout(() => { lastDraw = 0; }, 500); });
+}
+
+// ---------- Test KICKR Bridge ----------
+// Czy trenażer przekazuje przyciski manetek, które sam trzyma (połączone w Zwift przez trenażer)?
+// Nagrywamy wszystko, co przysyła w protokole Zwift, a zawodnik naciska kolejne przyciski według poleceń.
+let bridgeRun = null;
+
+async function runBridgeTest() {
+  if (bridgeRun) { bridgeRun.abort = true; return; } // drugie naciśnięcie = przerwij
+  if (!trainer?.connected || trainer.mode !== 'native' || !(trainer.hub || settings.demo)) {
+    toast('Najpierw połącz trenażer (natywne biegi) – test sprawdza, co przysyła trenażer.', 5000);
+    return;
+  }
+  if (clicks.units.some((u) => deviceState(u) !== 'off')) {
+    toast('Najpierw rozłącz manetki w aplikacji – w teście trzyma je trenażer (KICKR Bridge).', 6000);
+    return;
+  }
+  const rec = new BridgeRecorder();
+  const run = (bridgeRun = { abort: false });
+  trainer.sniffer = (ch, bytes, t) => rec.record(ch, bytes, t);
+  $('m-btn-bridge').textContent = 'Przerwij';
+  log(`KICKR Bridge: test – start (trenażer ${trainer.name || '?'})`);
+  try {
+    trainer.requestHubInfo?.();
+    $('bridge-step').hidden = false;
+    $('bridge-step').scrollIntoView({ block: 'center', behavior: 'smooth' });
+    for (const [i, st] of BRIDGE_STEPS.entries()) {
+      rec.setStep(st.key);
+      const end = Date.now() + st.ms;
+      while (Date.now() < end) {
+        if (run.abort) throw new Error('przerwany');
+        $('bridge-step').hidden = false;
+        $('bridge-step').innerHTML = `<b>${i + 1}/${BRIDGE_STEPS.length}</b> ${st.text} <small>${Math.ceil((end - Date.now()) / 1000)} s</small>`;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    const result = rec.analyze();
+    for (const line of rec.report(result)) log(line);
+    $('m-bridge').textContent = VERDICT_TEXT[result.verdict];
+    toast(VERDICT_TEXT[result.verdict], 9000);
+  } catch (e) {
+    $('m-bridge').textContent = 'Test przerwany.';
+    log(`KICKR Bridge: test przerwany (${e?.message || e})`);
+  } finally {
+    trainer.sniffer = null;
+    bridgeRun = null;
+    $('bridge-step').hidden = true;
+    $('m-btn-bridge').textContent = 'Rozpocznij';
+    $('m-log').value = getLog();
+  }
 }
 
 // ---------- Ostrzeżenie o manetkach ----------

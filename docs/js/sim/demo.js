@@ -35,6 +35,7 @@ export class DemoTrainer extends DemoDevice {
     // Jak bardzo model oporu trenażera różni się od fizyki aplikacji (1 = tak samo). Prawdziwy KICKR
     // w pierwszej jeździe liczył opór powietrza ~0,6× – do testów dopasowania prędkości (speedMatch).
     this.aeroFactor = 1;
+    this.sniffer = null; // test KICKR Bridge w trybie demo: stałe „dane jazdy”, bez przycisków
   }
 
   connect() {
@@ -76,6 +77,7 @@ export class DemoTrainer extends DemoDevice {
     this.dispatchEvent(new CustomEvent('data', {
       detail: { power: Math.round(this.power), cadence: Math.round(this.cadence), speedKmh: v * 3.6, t: performance.now() },
     }));
+    this.sniffer?.('async', Uint8Array.of(0x03, 0x08, 0x00), Date.now());
   }
 }
 

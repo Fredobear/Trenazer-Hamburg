@@ -100,6 +100,7 @@ export class FtmsTrainer extends BleDevice {
     this.acks = 0;
     this.hubData = null;
     this.logged = new Set();
+    this.sniffer = null; // test KICKR Bridge: (ch, bajty, czas) dla każdej wiadomości protokołu Zwift
   }
 
   requestOptions() {
@@ -140,9 +141,9 @@ export class FtmsTrainer extends BleDevice {
       const tx = await svc.getCharacteristic(HUB_SYNC_TX);
       const asyncCh = await svc.getCharacteristic(HUB_ASYNC);
       await tx.startNotifications();
-      this.listen(tx, (v) => this.onHub(v));
+      this.listen(tx, (v) => this.onHub(v, 'tx'));
       await asyncCh.startNotifications();
-      this.listen(asyncCh, (v) => this.onHub(v));
+      this.listen(asyncCh, (v) => this.onHub(v, 'async'));
       return { rx };
     } catch (e) {
       log(`Trenażer: usługa natywnych biegów niedostępna (${e?.message || e}) – biegi przez symulację FTMS`);
@@ -262,7 +263,16 @@ export class FtmsTrainer extends BleDevice {
     }
   }
 
-  onHub(value) {
+  /** Test KICKR Bridge: zapytanie o informacje i stan (te same polecenia co przy starcie natywnych biegów). */
+  requestHubInfo() {
+    this.hubSend(INFO_REQUEST, 'info');
+    this.hubSend(STATUS_REQUEST, 'status');
+  }
+
+  onHub(value, ch = 'async') {
+    if (this.sniffer) {
+      try { this.sniffer(ch, bytesOf(value), Date.now()); } catch { /* podgląd nie może psuć sterowania */ }
+    }
     const m = parseHubMessage(value);
     if (m.type === 'rideOn') {
       if (!this.hubHello) log('Trenażer: uzgodnienie „RideOn” przyjęte');

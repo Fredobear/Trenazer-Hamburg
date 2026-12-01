@@ -153,6 +153,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .sheet input[type="text"] { flex: 1; min-width: 0; max-width: 70%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit; }
 .sheet button:disabled { opacity: 0.45; cursor: default; }
 .hint { color: var(--muted); font-size: 13px; line-height: 1.4; margin: 6px 0; }
+.bridge-step { font-size: 18px; line-height: 1.35; background: #12263d; color: #cfe3ff; border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
+.bridge-step small { color: var(--muted); margin-left: 6px; font-size: 14px; }
 .hint.warn { color: var(--warn); }
 .hint[hidden] { display: none; }
 

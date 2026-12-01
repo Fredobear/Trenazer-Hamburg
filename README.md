@@ -67,6 +67,17 @@ Przewyższenia zegarek nie zapisze. Trening w pomieszczeniu nie ma wysokości, a
 - **Prawa** zasypia po minucie bez naciśnięć. Aplikacja podtrzymuje ją krótkim sygnałem co 3 s. Jeśli mimo to zaśnie, aplikacja przejdzie na odnawianie połączenia co 50 s bez naciśnięć. Gdyby po odnowieniu prawa nie wróciła w 8 s, aplikacja więcej jej w tej jeździe nie rozłącza i od razu o tym informuje.
 - **Gdy manetka nie działa** (rozłączona dłużej niż 5 s albo zablokowana), u góry ekranu pojawia się pasek z instrukcją, co nacisnąć, i przyciskiem „Połącz”. Przyciski −/+ na ekranie działają zawsze.
 
+### Test: obie manetki przez trenażer (KICKR Bridge)
+
+Od firmware ze stycznia 2026 KICKR CORE 2 może sam trzymać połączenie z manetkami Click v2 („KICKR Bridge”, ustawiane w Zwift). Jeśli trenażer przekazuje ich przyciski dalej, aplikacja mogłaby je odbierać przez trenażer. Wtedy obie manetki działałyby bez codziennego odblokowania. Formatu nikt nie opisał, więc w aplikacji jest test (*Ustawienia → Diagnostyka → Test: obie manetki przez trenażer*):
+
+1. W pełnej aplikacji Zwift połącz trenażer, a manetki **przez trenażer**: przy manetce ma być ikona trenażera, a firmware KICKR musi być aktualny. Sprawdź, że zmieniają biegi, i zamknij Zwift całkowicie.
+2. W aplikacji połącz tylko trenażer, bez manetek. Nie pedałuj, trzymaj manetki w dłoniach.
+3. Naciśnij „Rozpocznij” i rób to, co pokazuje aplikacja: po kolei „−”, „+”, „B” i strzałki. Test trwa ok. 45 s.
+4. Aplikacja pokaże wynik: przekazuje / przysyła coś nieznanego / nic. Skopiuj dziennik („Kopiuj dziennik”) i wyślij go Claude'owi.
+
+Po teście, przed zwykłą jazdą, połącz manetki w Zwift z powrotem bezpośrednio (bez ikony trenażera). Inaczej trzyma je trenażer i aplikacja ich nie zobaczy.
+
 ## Gdy coś się rozłącza
 
 - Krótkie przerwy aplikacja wznawia sama, zwykle w 1–2 s. Tętno zostaje wtedy na ekranie do 15 s.
@@ -149,6 +160,7 @@ npm run build:route  # przebudowa profilu z oficjalnego GPX (tools/source/, poza
     - `routeImport.js`: rozpoznanie trasy, wysokości z Open-Meteo, budowa profilu,
     - `routeMath.js`: geometria, pętle, czyszczenie wysokości, zakręty, podjazdy,
     - `garminSpeed.js`: ta sama prędkość w zegarku co w aplikacji – przeliczenie przełożenia bez zmiany oporu,
+    - `bridgeTest.js`: test KICKR Bridge – nagranie wiadomości trenażera i szukanie w nich przycisków manetek,
   - `js/routeLibrary.js`: lista tras (wbudowany Hamburg + trasy z plików w localStorage),
   - `js/ui/`: wykresy profilu i formatowanie,
   - `route/hamburg.json`: profil wysokości jednej pętli (co 25 m) i liczba pętli.
