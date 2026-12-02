@@ -9,7 +9,8 @@ export function gradeColor(g) {
   return '#eb5757';
 }
 
-function prepare(canvas) {
+/** Płótno w rozdzielczości ekranu, wyczyszczone; zwraca kontekst i wymiary w punktach CSS. */
+export function prepare(canvas) {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;

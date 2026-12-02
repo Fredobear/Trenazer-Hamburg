@@ -6,7 +6,8 @@ import { RouteLibrary, DEFAULT_ROUTE } from './routeLibrary.js';
 import { MAX_GRADE } from './sim/routeMath.js';
 import { BikePhysics, DEFAULT_PARAMS } from './sim/physics.js';
 import { GarminSpeedSync, transformNative } from './sim/garminSpeed.js';
-import { BridgeRecorder, BRIDGE_STEPS, VERDICT_TEXT } from './sim/bridgeTest.js';
+import { CATEGORIES, getWorkout, listWorkouts, WorkoutRun, zoneColor } from './sim/workouts.js';
+import { ErgGovernor, ErgCheck } from './sim/erg.js';
 import { GEAR_RATIOS, DEFAULT_GEAR, clampGear } from './sim/gears.js';
 import { TrainerControl } from './sim/trainerControl.js';
 import { RideSession } from './sim/session.js';
@@ -15,17 +16,27 @@ import { FtmsTrainer } from './ble/ftms.js';
 import { HeartRateMonitor } from './ble/hrm.js';
 import { ZwiftClickPair } from './ble/zwiftClick.js';
 import { drawFullProfile, drawAhead, gradeColor } from './ui/profile.js';
-import { fmt, fmtTime, fmtGrade } from './ui/format.js';
+import { drawWorkout, workoutSpark } from './ui/workoutChart.js';
+import { fmt, fmtTime, fmtGrade, fmtClock, fmtDur } from './ui/format.js';
 import { load, save, remove } from './util/storage.js';
 import { log, getLog, onLog, flushLog } from './util/log.js';
 
 const $ = (id) => document.getElementById(id);
+const setText = (id, text) => { const el = $(id); if (el) el.textContent = text; };
 const POSITIONS = { tt: 0.25, drops: 0.30, hoods: 0.36 };
-const DEFAULTS = { riderMass: 75, bikeMass: 11, position: 'tt', difficulty: 100, demo: false, shiftMode: 'auto', garminMatch: true };
+const DEFAULTS = { riderMass: 75, bikeMass: 11, position: 'tt', difficulty: 100, demo: false, shiftMode: 'auto', garminMatch: true, ftp: 200, erg: 'auto' };
 
 const settings = { ...DEFAULTS, ...load('settings', {}) };
 const library = new RouteLibrary({ load, save, remove });
 let route = null;
+// Co jedziemy: trasa (domyślnie IRONMAN Hamburg) albo trening mocy { kind: 'workout', id }.
+// Wybrany trening pamiętany tylko do zamknięcia aplikacji (sessionStorage) – po ponownym otwarciu znów trasa.
+const sessionStore = (() => { try { return window.sessionStorage; } catch { return null; } })();
+let plan = (() => {
+  try { return JSON.parse(sessionStore?.getItem('th.plan') || 'null') || { kind: 'route' }; } catch { return { kind: 'route' }; }
+})();
+let workout = null; // plan treningu mocy
+let run = null; // przebieg treningu mocy w bieżącej jeździe
 let session = new RideSession();
 const physics = new BikePhysics();
 const control = new TrainerControl();
@@ -38,6 +49,14 @@ let powerHist = [];
 let trainer = null;
 let hrm = null;
 const clicks = new ZwiftClickPair({ store: { load, save } });
+// Tryb ERG (treningi mocy): trenażer trzyma zadaną moc.
+const ergGov = new ErgGovernor();
+const ergCheck = new ErgCheck();
+const ERG_KEY = 'trainer.erg'; // { [trenażer]: 'hub' | 'hub-ok' | 'ftms' | 'ftms-ok' | 'off' }
+let ergOn = false;
+let ergSentW = 0;
+let ergVia = null;
+let reliefShown = false;
 let lastTick = performance.now();
 let lastDraw = 0;
 let lastSave = 0;
@@ -49,6 +68,10 @@ const physicsParams = () => ({
   bikeMass: Number(settings.bikeMass) || DEFAULTS.bikeMass,
   cda: POSITIONS[settings.position] ?? 0.25,
 });
+
+const isWorkout = () => plan.kind === 'workout' && !!workout;
+const ftpW = () => Math.max(80, Math.min(600, Math.round(Number(settings.ftp) || DEFAULTS.ftp)));
+const ftpSet = () => load('settings', {})?.ftp != null;
 
 // ---------- Trasa ----------
 async function loadRoute() {
@@ -98,28 +121,37 @@ function routeDetailText(r = route) {
   return parts.join(' ');
 }
 
-/** Trwająca jazda blokuje zmianę trasy (dystans i średnie dotyczą bieżącej trasy). */
+/** Trwająca jazda blokuje zmianę trasy i treningu (dystans i średnie dotyczą bieżącego wyboru). */
 const rideInProgress = () => session.state === 'running' || session.state === 'paused';
 
-/** Przełączenie trasy bez przeładowania strony – trenażer, tętno i manetka zostają połączone. */
+function setPlan(p) {
+  plan = p;
+  try { sessionStore?.setItem('th.plan', JSON.stringify(p)); } catch { /* bez pamięci sesji – tylko do odświeżenia */ }
+  workout = p.kind === 'workout' ? getWorkout(p.id) : null;
+}
+
+/** Przełączenie trasy bez przeładowania strony – trenażer, tętno i manetki zostają połączone. */
 function switchRoute(id) {
   if (rideInProgress()) {
-    toast('Najpierw zakończ jazdę („Zakończ”) albo ją wyzeruj – potem zmienisz trasę', 5000);
+    toast('Najpierw zakończ jazdę (Pauza → Zakończ) – potem zmienisz trasę', 5000);
     return false;
   }
   const r = library.route(id);
   library.setActive(id);
   route = r;
+  setPlan({ kind: 'route' });
   newRide();
+  applyDashMode();
   lastDraw = 0;
   log(`Trasa: ${routeInfoText()}`);
   pushTrainer(performance.now(), true);
   renderRoutes();
+  renderWorkouts();
   return true;
 }
 
 function setRouteLaps(id, delta) {
-  if (id === route.id && rideInProgress()) {
+  if (id === route.id && rideInProgress() && !isWorkout()) {
     toast('Liczbę pętli zmienisz po zakończeniu jazdy', 4000);
     return;
   }
@@ -133,7 +165,7 @@ function setRouteLaps(id, delta) {
 
 let deleteArmed = { id: null, at: 0 };
 function deleteRoute(id, btn) {
-  if (id === route.id && rideInProgress()) {
+  if (id === route.id && rideInProgress() && !isWorkout()) {
     toast('Nie można usunąć trasy w trakcie jazdy', 4000);
     return;
   }
@@ -145,8 +177,12 @@ function deleteRoute(id, btn) {
   }
   deleteArmed = { id: null, at: 0 };
   const name = library.get(id)?.name || 'trasa';
+  const wasActive = id === route.id;
   library.remove(id);
-  if (id === route.id) switchRoute(DEFAULT_ROUTE);
+  if (wasActive) {
+    route = library.route(DEFAULT_ROUTE);
+    if (!isWorkout()) switchRoute(DEFAULT_ROUTE);
+  }
   renderRoutes();
   toast(`Usunięto: ${name}`);
 }
@@ -162,7 +198,7 @@ function sparkSvg(vals) {
 }
 
 function routeCardHtml(r) {
-  const active = r.id === route.id;
+  const active = !isWorkout() && r.id === route.id;
   const laps = r.closed ? library.lapsFor(r.id) : 1;
   const dist = laps > 1 ? `${laps} × ${fmt(r.lapLength / 1000, 1)} km` : `${fmt(r.lapLength / 1000, 1)} km`;
   const facts = [dist, `↑ ${fmt((r.gain || 0) * laps)} m`];
@@ -185,6 +221,59 @@ function renderRoutes() {
   if (!$('menu').open || !route) return;
   $('m-routes').innerHTML = library.list().map(routeCardHtml).join('');
   $('m-route').textContent = routeDetailText();
+}
+
+// ---------- Treningi mocy: lista w ustawieniach ----------
+let workoutCat = 'all';
+
+function workoutCardHtml(p) {
+  const on = isWorkout() && workout.id === p.id;
+  const facts = [`${p.test ? '~' : ''}${fmtDur(p.typical)}`, `TSS ${fmt(p.tss)}`];
+  const main = p.steps.filter((s) => s.kind === 'work' || s.kind === 'steady');
+  if (!p.test && main.length) facts.push(`do ${fmt(Math.max(...main.map((s) => Math.max(s.from, s.to))) * ftpW())} W`);
+  return `<div class="rc wc${on ? ' on' : ''}" data-id="${esc(p.id)}">${workoutSpark(p)}
+    <div class="rc-main">
+      <div class="rc-name">${esc(p.name)}</div>
+      <small>${facts.join(' · ')}</small>
+      <p class="wc-desc">${esc(p.desc)}</p>
+      <div class="rc-actions">${on ? '<span class="rc-tag">✓ wybrany – naciśnij Start</span>' : '<button type="button" data-act="use">Wybierz</button>'}</div>
+    </div>
+  </div>`;
+}
+
+function renderWorkouts() {
+  if (!$('menu').open) return;
+  $('w-cats').innerHTML = [{ id: 'all', name: 'Wszystkie' }, ...CATEGORIES]
+    .map((c) => `<button type="button" data-cat="${c.id}"${c.id === workoutCat ? ' class="on"' : ''}>${c.name}</button>`).join('');
+  const all = listWorkouts();
+  let html = '';
+  for (const c of CATEGORIES) {
+    if (workoutCat !== 'all' && workoutCat !== c.id) continue;
+    html += `<div class="wcat">${c.name}<small>${c.hint}</small></div>` + all.filter((p) => p.cat === c.id).map(workoutCardHtml).join('');
+  }
+  $('m-workouts').innerHTML = html;
+  $('m-ftp').textContent = ftpSet()
+    ? 'od niej liczone są moce we wszystkich treningach'
+    : `jeszcze nieustawione – na razie ${DEFAULTS.ftp} W; wpisz swoje albo zrób „Test FTP – rampa”`;
+  $('m-erg').textContent = ergText();
+}
+
+function selectWorkout(id) {
+  if (rideInProgress()) {
+    toast('Najpierw zakończ jazdę (Pauza → Zakończ) – potem wybierzesz trening', 5000);
+    return false;
+  }
+  const w = getWorkout(id);
+  if (!w) return false;
+  setPlan({ kind: 'workout', id });
+  newRide();
+  applyDashMode();
+  lastDraw = 0;
+  log(`Trening: ${w.name} (${fmtDur(w.typical)}, FTP ${ftpW()} W)`);
+  pushTrainer(performance.now(), true);
+  renderRoutes();
+  renderWorkouts();
+  return true;
 }
 
 // ---------- Wczytanie nowej trasy z pliku (GPX / TCX) ----------
@@ -337,6 +426,7 @@ function createDevices() {
   }
   trainer.addEventListener('mode', (e) => {
     control.reset();
+    ergOn = false; // po (ponownym) połączeniu ERG zaczyna łagodnie od nowa
     loadGarminSync();
     if (!settings.demo) {
       toast(e.detail === 'native'
@@ -356,7 +446,11 @@ function createDevices() {
     powerHist.push({ t: d.t, p: live.power });
     if (powerHist.length > 60) powerHist = powerHist.filter((x) => d.t - x.t <= 3000);
   });
-  trainer.addEventListener('state', () => { control.reset(); renderChips(); });
+  trainer.addEventListener('state', () => {
+    control.reset();
+    if (trainer.state !== 'on') ergOn = false;
+    renderChips();
+  });
   trainer.addEventListener('warning', (e) => toast(e.detail, 6000));
   hrm.addEventListener('data', (e) => { live.hr = e.detail.hr; live.hrAt = e.detail.t; });
   hrm.addEventListener('state', renderChips);
@@ -373,8 +467,12 @@ async function choose(dev) {
     await dev.choose();
   } catch (e) {
     if (e?.name === 'NotFoundError') return; // użytkownik anulował wybór
-    toast(e?.message || String(e), 5000);
-    log(`Wybór urządzenia: ${e?.message || e}`);
+    const msg = String(e?.message || e).trim();
+    log(`Wybór urządzenia: ${msg}${e?.name && e.name !== 'Error' ? ` (${e.name})` : ''}`);
+    // Bluefy zgłasza czasem sam kod błędu Bluetooth (np. „2”), zwykle gdy iPhone jest zajęty innym połączeniem.
+    toast(/^\d+$/.test(msg)
+      ? `Bluetooth odmówił (kod ${msg}). Spróbuj jeszcze raz za chwilę. Nie pomaga: wyłącz i włącz Bluetooth w iPhonie albo zamknij i otwórz Bluefy.`
+      : msg, 7000);
   }
 }
 
@@ -406,8 +504,9 @@ function renderChips() {
   });
 }
 
-// ---------- Biegi ----------
+// ---------- Biegi i intensywność ----------
 function shift(dir) {
+  if (ergDash()) { adjustIntensity(dir); return; } // trening z ERG: −/+ zmienia intensywność, nie bieg
   const ng = clampGear(gear + dir);
   if (ng === gear) return;
   garminSync.onShift(performance.now(), sentRatio(gear), sentRatio(ng));
@@ -416,14 +515,51 @@ function shift(dir) {
   save('gear', gear);
   const el = $('v-gear');
   el.textContent = String(gear + 1);
-  $('v-ratio').textContent = fmt(GEAR_RATIOS[gear], 2);
+  setText('v-ratio', fmt(GEAR_RATIOS[gear], 2));
   el.parentElement.parentElement.animate?.([{ background: '#22344a' }, { background: '' }], { duration: 350 });
 }
 
+/** Intensywność treningu ±2% (przyciski −/+ i manetki). W teście FTP moc rośnie według planu. */
+function adjustIntensity(dir) {
+  if (!run) return;
+  if (run.plan.test) {
+    toast('W teście moc rośnie sama – intensywności nie zmienisz', 2500);
+    return;
+  }
+  const before = run.intensity;
+  if (run.setIntensity(before + dir * 0.02) === before) return;
+  pushTrainer(performance.now(), true);
+  const el = $('v-gear');
+  el.textContent = fmt(run.intensity * 100);
+  el.parentElement.parentElement.animate?.([{ background: '#22344a' }, { background: '' }], { duration: 350 });
+  toast(`Intensywność ${fmt(run.intensity * 100)}% – cel ${fmt(run.frac() * ftpW())} W`, 1500);
+}
+
 function pushTrainer(now, force = false) {
-  if (!trainer?.connected || !route) return;
+  if (!trainer?.connected) return;
+  // Trening mocy w trakcie jazdy: trenażer trzyma zadaną moc (ERG).
+  const base = ergBase();
+  if (base != null) {
+    const t = now / 1000;
+    if (!ergOn) {
+      ergOn = true;
+      ergGov.reset(t);
+      ergCheck.reset();
+    }
+    const fresh = now - live.trainerAt < 3000;
+    const w = ergGov.watts(t, base, fresh ? live.cadence : 0, { protect: !run.plan.test });
+    if (ergGov.relief && !reliefShown) toast('Za niska kadencja – zmniejszam opór. Rozkręć nogi, moc wróci sama.', 4000);
+    reliefShown = ergGov.relief;
+    ergSentW = w;
+    ergVia = ergMethod();
+    trainer.setErg(w, { via: ergVia });
+    return;
+  }
+  if (ergOn) { ergOn = false; control.reset(); force = true; }
+  if (!route) return;
   const params = physicsParams();
-  const grade = session.running ? route.gradeAt(session.distance) : 0;
+  // Trening mocy bez ERG (ręcznie), rozgrzewka i pauza: płaska droga.
+  const grade = session.running && !isWorkout() ? route.gradeAt(session.distance) : 0;
   const difficulty = settings.difficulty / 100;
   if (trainer.mode === 'native') {
     // Natywne biegi: trenażer dostaje przełożenie i nachylenie i sam liczy opór (jak w Zwift i Rouvy).
@@ -453,6 +589,63 @@ function pushTrainer(now, force = false) {
   }
 }
 
+// ---------- Tryb ERG: trenażer trzyma moc ----------
+/** Jak trenażer trzyma moc: 'hub' (protokół Zwift), 'ftms' albo 'off' (ręcznie – biegami). */
+function ergMethod() {
+  if (settings.erg === 'off') return 'off';
+  const st = String(load(ERG_KEY, {})[matchKey || 'trenazer'] || '');
+  if (st === 'off') return 'off';
+  if (trainer?.mode === 'ftms' || settings.erg === 'ftms' || st.startsWith('ftms')) return 'ftms';
+  return 'hub';
+}
+
+/** Trening mocy z ERG: przyciski −/+ i manetki zmieniają intensywność zamiast biegów. */
+const ergDash = () => isWorkout() && ergMethod() !== 'off';
+
+/** Cel ERG [W] w tej chwili albo null, gdy trenażer ma być w symulacji. */
+function ergBase() {
+  if (!isWorkout() || !run || !session.running || run.done || ergMethod() === 'off') return null;
+  return Math.round(run.frac() * ftpW());
+}
+
+/** Werdykt sprawdzenia: trenażer trzyma moc albo nie – wtedy zapasowy sposób (FTMS), a w końcu ręcznie. */
+function onErgVerdict(v) {
+  const key = matchKey || 'trenazer';
+  const all = load(ERG_KEY, {});
+  const via = ergVia === 'ftms' ? 'ftms' : 'hub';
+  const viaText = via === 'hub' ? 'protokół Zwift' : 'FTMS';
+  if (v === 'ok') {
+    if (all[key] !== `${via}-ok`) {
+      all[key] = `${via}-ok`;
+      save(ERG_KEY, all);
+      log(`ERG: trenażer trzyma zadaną moc (${viaText}) – działa`);
+    }
+    return;
+  }
+  if (via === 'hub' && settings.erg === 'auto' && trainer?.mode === 'native') {
+    all[key] = 'ftms';
+    log('ERG: trenażer nie trzymał mocy w protokole Zwift – przechodzę na ERG przez FTMS');
+    toast('Trenażer nie trzymał zadanej mocy – próbuję innego sposobu sterowania (FTMS)', 6000);
+  } else {
+    all[key] = 'off';
+    log(`ERG: trenażer nie trzyma zadanej mocy (${viaText}) – trening dalej ręcznie, biegami`);
+    toast('Trenażer nie trzyma zadanej mocy. Trening dalej ręcznie: dobieraj biegi, żeby trzymać cel (Ustawienia → Sterowanie mocą).', 9000);
+  }
+  save(ERG_KEY, all);
+  ergOn = false;
+  applyDashMode();
+  pushTrainer(performance.now(), true);
+}
+
+function ergText() {
+  if (settings.erg === 'off') return 'ręcznie – cel widać na ekranie, moc dobierasz biegami';
+  const st = String(load(ERG_KEY, {})[matchKey || 'trenazer'] || '');
+  if (st === 'off') return 'trenażer nie trzymał zadanej mocy – teraz ręcznie (wybierz ponownie, żeby spróbować jeszcze raz)';
+  const via = ergMethod() === 'ftms' ? 'FTMS' : 'protokół Zwift';
+  if (st.endsWith('-ok')) return `działa – trenażer trzyma moc (${via})`;
+  return `trenażer trzyma moc (${via}); aplikacja sprawdzi to na początku treningu`;
+}
+
 // ---------- Ta sama prędkość w zegarku Garmin ----------
 // Zegarek zapisuje prędkość z trenażera. Trenażer dostaje przełożenie ×k i przeliczone opory: jazda (moment
 // na korbie) bez zmian, a prędkość trenażera = prędkość w aplikacji. Najpierw sprawdzamy przy zmianach biegów,
@@ -471,7 +664,7 @@ function loadGarminSync() {
 function sampleGarminSync(now, dt, cadence, trainerKmh) {
   if (trainer?.mode !== 'native' || !trainerKmh) return;
   const before = garminSync.status;
-  const changed = garminSync.sample({ t: now, dt, cadence, trainerKmh, sentRatio: sentRatio(gear), appSpeed: physics.v, enabled: !!settings.garminMatch });
+  const changed = garminSync.sample({ t: now, dt, cadence, trainerKmh, sentRatio: sentRatio(gear), appSpeed: physics.v, enabled: !!settings.garminMatch && !ergOn });
   if (garminSync.status !== before) {
     const all = load('trainer.speedsync', {});
     all[matchKey || 'trenazer'] = garminSync.status;
@@ -515,29 +708,91 @@ function tick() {
 
   physics.setParams(physicsParams());
   if (session.running) {
-    const prevLap = route.lapIndex(session.distance);
-    physics.step(power, route.gradeAt(session.distance), dt, route.speedCap(session.distance));
-    session.update({ dt, power, hr, cadence, speed: physics.v, trainerSpeed: trainerKmh / 3.6 });
-    if (session.distance >= route.total) {
-      session.distance = route.total;
-      finishRide(true);
-    } else {
-      const lap = route.lapIndex(session.distance);
-      if (lap > prevLap) {
-        session.markLap();
-        const l = session.laps[session.laps.length - 1];
-        toast(`Pętla ${lap + 1}/${route.laps}! Poprzednia: ${fmtTime(l.time)}, śr. ${fmt(l.avgPower)} W`, 6000);
-      }
-    }
+    if (!isWorkout()) tickRoute(dt, power, hr, cadence, trainerKmh);
+    else if (run) tickWorkout(dt, power, hr, cadence, trainerKmh);
   } else if (session.state !== 'finished') {
-    physics.step(power, 0, dt); // rozgrzewka: prędkość na płaskim, bez naliczania dystansu
+    physics.step(power, 0, dt); // rozgrzewka i pauza: prędkość na płaskim, bez naliczania dystansu
   }
 
   if (fresh) control.observe(cadence, live.speedKmh);
   sampleGarminSync(now, dt, cadence, trainerKmh);
+  if (trainer instanceof DemoTrainer) {
+    const c = isWorkout() && session.running ? run?.step.cad : null;
+    trainer.cadenceHint = c ? (c[0] + c[1]) / 2 : null;
+  }
   pushTrainer(now);
+  // Czy trenażer naprawdę trzyma zadaną moc (pełna moc od kilku sekund, normalna kadencja).
+  if (ergOn && fresh && ergGov.steady(now / 1000)) {
+    const v = ergCheck.sample(now / 1000, ergSentW, power, cadence);
+    if (v) onErgVerdict(v);
+  }
   render(now, { power, cadence, hr: hrShown });
   if (now - lastSave > 5000) { lastSave = now; autosave(); }
+}
+
+function tickRoute(dt, power, hr, cadence, trainerKmh) {
+  const prevLap = route.lapIndex(session.distance);
+  physics.step(power, route.gradeAt(session.distance), dt, route.speedCap(session.distance));
+  session.update({ dt, power, hr, cadence, speed: physics.v, trainerSpeed: trainerKmh / 3.6 });
+  if (session.distance >= route.total) {
+    session.distance = route.total;
+    finishRide(true);
+    return;
+  }
+  const lap = route.lapIndex(session.distance);
+  if (lap > prevLap) {
+    session.markLap();
+    const l = session.laps[session.laps.length - 1];
+    toast(`Pętla ${lap + 1}/${route.laps}! Poprzednia: ${fmtTime(l.time)}, śr. ${fmt(l.avgPower)} W`, 6000);
+  }
+}
+
+let remindK = 0;
+function tickWorkout(dt, power, hr, cadence, trainerKmh) {
+  physics.step(power, 0, dt); // prędkość wirtualna na płaskiej drodze
+  session.update({ dt, power, hr, cadence, speed: physics.v, trainerSpeed: trainerKmh / 3.6 });
+  const prev = run.index;
+  const ev = run.update({ dt, power, hr, cadence, targetW: Math.round(run.frac() * ftpW()) });
+  if (ev.rampEnded) {
+    const r = run.result;
+    log(r ? `Test FTP: najlepsza minuta ${r.best60} W → FTP ${r.ftp} W` : 'Test FTP: bez wyniku');
+    if (r) toast(`Koniec testu! FTP ≈ ${r.ftp} W (75% najlepszej minuty: ${r.best60} W). Teraz luźno – schłodzenie.`, 9000);
+  }
+  if (ev.done) {
+    finishRide(true);
+    return;
+  }
+  const s = run.step;
+  if (run.index !== prev) {
+    remindK = 0;
+    if (!ev.rampEnded) announceStep(s);
+    return;
+  }
+  if (s.remind) {
+    const k = Math.floor((run.t - s.start) / s.remind.every);
+    if (k > remindK) { remindK = k; toast(s.remind.text, 7000); }
+  }
+  // Zapowiedź mocnego odcinka 10 s wcześniej.
+  const nx = run.next;
+  if (nx && nx.kind === 'work' && nx.dur >= 60 && run.left <= 10 && run.left + dt > 10) {
+    toast(`Za 10 s: ${nx.name} – ${fmt(nx.from * run.scale * ftpW())} W przez ${fmtClock(nx.dur)}`, 3000);
+  }
+}
+
+/** Komunikat na początku odcinka (serie krótkich odcinków – raz, na początku serii). */
+function announceStep(s) {
+  const ftp = ftpW();
+  if (s.g != null && s.dur < 60) {
+    if (run.plan.steps.find((x) => x.g === s.g) !== s) return;
+    const work = run.plan.steps.filter((x) => x.g === s.g && x.kind === 'work');
+    toast(`${s.set}: ${work.length} × ${fmtClock(work[0].dur)} – ${fmt(work[0].from * run.scale * ftp)} W`, 4000);
+    return;
+  }
+  const w1 = Math.round(s.from * run.scale * ftp);
+  const w2 = Math.round(s.to * run.scale * ftp);
+  const parts = [`${s.name}: ${w1 === w2 ? w1 : `${w1}→${w2}`} W`, fmtClock(s.dur)];
+  if (s.cad) parts.push(`${s.cad[0]}–${s.cad[1]} obr./min`);
+  toast(parts.join(' · ') + (s.text ? ` – ${s.text}` : ''), s.text ? 6000 : 3500);
 }
 
 function power3s(now) {
@@ -546,7 +801,65 @@ function power3s(now) {
   return recent.reduce((s, x) => s + x.p, 0) / recent.length;
 }
 
+// ---------- Ekran: trasa albo trening mocy ----------
+const DASH = {
+  route: { 'l-grade': 'Nachylenie', 'u-grade': '%', 'l-speed': 'Prędkość', 'u-speed': 'km/h', 'l-power': 'Moc 3 s', 'u-power': 'W', 'l-a-speed': 'Śr. prędkość', 'u-a-speed': 'km/h' },
+  workout: { 'l-grade': 'Cel', 'u-grade': 'W', 'l-speed': 'Moc 3 s', 'u-speed': 'W', 'l-power': 'Prędkość', 'u-power': 'km/h', 'l-a-speed': 'TSS', 'u-a-speed': '' },
+};
+const SUBS = {
+  gear: '<span class="lw">przełożenie</span><span class="sw">przeł.</span> <b id="v-ratio">—</b>',
+  dist: '<span class="lw">do mety</span><span class="sw">meta</span> <b id="v-togo">—</b>',
+  time: 'meta ~<b id="v-eta">—</b>',
+};
+let dashMode = 'route';
+
+/** Kafelki pod trasę ('route'), trening z ERG ('erg') albo trening ręczny – biegami ('manual'). */
+function applyDashMode() {
+  const m = !isWorkout() ? 'route' : ergDash() ? 'erg' : 'manual';
+  if (m === dashMode) return;
+  dashMode = m;
+  for (const [id, text] of Object.entries(m === 'route' ? DASH.route : DASH.workout)) $(id).textContent = text;
+  $('l-gear').textContent = m === 'erg' ? 'Intensywność' : 'Bieg';
+  $('u-gear').textContent = m === 'erg' ? '%' : '/24';
+  $('s-gear').innerHTML = m === 'erg' ? '' : SUBS.gear;
+  if (m === 'route') {
+    $('s-dist').innerHTML = SUBS.dist;
+    $('s-time').innerHTML = SUBS.time;
+    $('l-cad').textContent = 'Kadencja';
+    $('v-cad').classList.remove('off');
+  }
+  $('btn-up').setAttribute('aria-label', m === 'erg' ? 'Większa intensywność' : 'Cięższy bieg');
+  $('btn-down').setAttribute('aria-label', m === 'erg' ? 'Mniejsza intensywność' : 'Lżejszy bieg');
+  lastDraw = 0;
+}
+
 function render(now, cur) {
+  applyDashMode();
+  if (isWorkout() && run) renderWorkout(now, cur);
+  else renderRoute(now, cur);
+  if (now - lastDraw > 1000) {
+    lastDraw = now;
+    if (isWorkout() && run) {
+      const ftp = ftpW();
+      const total = run.plan.total;
+      const span = Math.min(11 * 60, total);
+      const from = Math.max(0, Math.min(total - span, run.t - 60));
+      drawWorkout($('c-ahead'), run, { ftp, from, to: from + span, ahead: true });
+      drawWorkout($('c-profile'), run, { ftp });
+    } else {
+      drawAhead($('c-ahead'), route, session.distance);
+      drawFullProfile($('c-profile'), route, session.distance);
+    }
+    $('m-diag').textContent = diagText();
+    updateBanner();
+    if ($('menu').open) {
+      $('m-match').textContent = matchText();
+      $('m-erg').textContent = ergText();
+    }
+  }
+}
+
+function renderRoute(now, cur) {
   const d = session.distance;
   const g = route.gradeAt(d);
   $('v-grade').textContent = fmtGrade(g);
@@ -566,28 +879,80 @@ function render(now, cur) {
   $('v-hr').textContent = cur.hr ? fmt(cur.hr) : '—';
   $('v-cad').textContent = now - live.trainerAt < 3000 ? fmt(cur.cadence) : '—';
   $('v-gear').textContent = String(gear + 1);
-  $('v-ratio').textContent = fmt(GEAR_RATIOS[gear], 2);
+  setText('v-ratio', fmt(GEAR_RATIOS[gear], 2));
   $('v-dist').textContent = fmt(d / 1000, 2);
   const togo = Math.max(0, route.total - d);
-  $('v-togo').textContent = `${fmt(togo / 1000, 1)} km`;
+  setText('v-togo', `${fmt(togo / 1000, 1)} km`);
   $('v-time').textContent = fmtTime(session.movingTime);
   const avg = session.avgSpeed;
-  $('v-eta').textContent = session.movingTime > 60 && avg > 1 ? fmtTime(session.movingTime + togo / avg) : '—';
+  setText('v-eta', session.movingTime > 60 && avg > 1 ? fmtTime(session.movingTime + togo / avg) : '—');
   $('a-power').textContent = session.powerTime > 5 ? fmt(session.avgPower) : '—';
   $('a-speed').textContent = session.movingTime > 5 ? fmt(avg * 3.6, 1) : '—';
   $('a-hr').textContent = session.hrTime > 5 ? fmt(session.avgHr) : '—';
   $('a-np').textContent = session.powerTime > 30 ? fmt(session.np) : '—';
   $('v-lap').textContent = route.laps > 1 ? `Pętla ${route.lapIndex(d) + 1}/${route.laps}` : route.name;
   $('v-lap').classList.toggle('name', route.laps === 1);
+}
 
-  if (now - lastDraw > 1000) {
-    lastDraw = now;
-    drawAhead($('c-ahead'), route, d);
-    drawFullProfile($('c-profile'), route, d);
-    $('m-diag').textContent = diagText();
-    updateBanner();
-    if ($('menu').open) $('m-match').textContent = matchText();
+const tssNow = () => {
+  const IF = session.np / ftpW();
+  return (session.movingTime / 3600) * IF * IF * 100;
+};
+
+function renderWorkout(now, cur) {
+  const r = run;
+  const ftp = ftpW();
+  const s = r.step;
+  const frac = r.frac();
+  const target = Math.round(frac * ftp);
+  const relief = ergOn && ergGov.relief;
+  $('v-grade').textContent = fmt(relief ? ergSentW : target);
+  const col = zoneColor(frac);
+  const tile = $('tile-grade');
+  tile.style.borderColor = col;
+  tile.style.backgroundColor = `color-mix(in srgb, ${col} 14%, #141a22)`;
+  $('v-grade-sub').innerHTML = targetSubText(r, s, relief);
+  const p3 = power3s(now);
+  $('v-speed').textContent = p3 == null ? '—' : fmt(p3);
+  const avg = session.running ? r.stepAvg() : null;
+  $('v-speed-sub').innerHTML = avg == null ? `cel <b>${fmt(target)}</b> W` : `śr. odcinka <b>${fmt(avg)}</b> W`;
+  $('v-power').textContent = fmt(physics.v * 3.6, 1);
+  $('v-hr').textContent = cur.hr ? fmt(cur.hr) : '—';
+  const cadFresh = now - live.trainerAt < 3000;
+  $('v-cad').textContent = cadFresh ? fmt(cur.cadence) : '—';
+  $('l-cad').textContent = s.cad ? `Kadencja ${s.cad[0]}–${s.cad[1]}` : 'Kadencja';
+  $('v-cad').classList.toggle('off', !!(s.cad && cadFresh && session.running && (cur.cadence < s.cad[0] - 3 || cur.cadence > s.cad[1] + 3)));
+  if (dashMode === 'erg') {
+    $('v-gear').textContent = fmt(r.scale * 100);
+    $('s-gear').innerHTML = `FTP <b>${fmt(ftp)}</b> W`;
+  } else {
+    $('v-gear').textContent = String(gear + 1);
+    setText('v-ratio', fmt(GEAR_RATIOS[gear], 2));
   }
+  $('v-dist').textContent = fmt(session.distance / 1000, 2);
+  $('s-dist').innerHTML = `śr. <b>${session.movingTime > 5 ? fmt(session.avgSpeed * 3.6, 1) : '—'}</b> km/h`;
+  $('v-time').textContent = fmtTime(r.t);
+  $('s-time').innerHTML = r.plan.test === 'ramp' && !r.rampEnded
+    ? 'koniec: <b>do odmowy</b>'
+    : `do końca <b>${fmtClock(Math.ceil(r.plan.total - r.t))}</b>`;
+  $('a-power').textContent = session.powerTime > 5 ? fmt(session.avgPower) : '—';
+  $('a-speed').textContent = session.powerTime > 30 ? fmt(tssNow()) : '—';
+  $('a-hr').textContent = session.hrTime > 5 ? fmt(session.avgHr) : '—';
+  $('a-np').textContent = session.powerTime > 30 ? fmt(session.np) : '—';
+  $('v-lap').textContent = r.plan.name;
+  $('v-lap').classList.add('name');
+}
+
+/** Pod celem: odcinek i czas do jego końca, zapowiedź następnego albo prośba o rozkręcenie nóg. */
+function targetSubText(r, s, relief) {
+  if (session.state === 'idle') return `${r.plan.test ? '~' : ''}${fmtDur(r.plan.typical)} · naciśnij <b>Start</b>`;
+  if (relief) return '<b class="cw">rozkręć nogi – opór zmniejszony</b>';
+  const left = Math.ceil(r.left);
+  const nx = r.next;
+  if (nx && left <= 10 && session.running) {
+    return `<b class="cw">za ${left} s:</b> ${fmt(nx.from * r.scale * ftpW())} W · ${fmtClock(nx.dur)}`;
+  }
+  return `${esc(s.name)} · <b>${fmtClock(left)}</b>`;
 }
 
 /** Pod prędkością: ostrzeżenie przed zakrętem (jak na prawdziwej trasie trzeba zwolnić) albo średnia. */
@@ -604,6 +969,10 @@ function speedSubText(d) {
 function diagText() {
   const head = `bieg ${gear + 1} (przełożenie ${fmt(GEAR_RATIOS[gear], 2)})`;
   if (!trainer?.connected) return `${head}, trenażer niepołączony`;
+  if (ergOn) {
+    return `ERG: ${fmt(ergSentW)} W przez ${ergVia === 'ftms' ? 'FTMS' : 'protokół Zwift'}` +
+      `${ergGov.relief ? ', opór zmniejszony (niska kadencja)' : ''}, ${ergText()}`;
+  }
   if (trainer.mode === 'native') {
     const s = trainer.nativeSent;
     return `${head}, natywne biegi` +
@@ -623,22 +992,27 @@ function diagText() {
 function renderStartButton() {
   const b = $('btn-start');
   b.classList.toggle('paused', session.state === 'running');
-  b.textContent = ({ idle: 'Start', running: 'Pauza', paused: 'Wznów', finished: 'Nowa jazda' })[session.state];
+  b.textContent = ({ idle: 'Start', running: 'Pauza', paused: 'Wznów', finished: isWorkout() ? 'Nowy trening' : 'Nowa jazda' })[session.state];
 }
 
-// ---------- Jazda: start / pauza / meta ----------
+// ---------- Jazda: start / pauza (Wznów albo Zakończ) / meta ----------
 function onStartButton() {
   if (session.state === 'idle') {
+    if (isWorkout() && (!run || run.plan !== workout)) run = new WorkoutRun(workout);
     session.start();
-    log(`Start jazdy: ${route.name}`);
-    toast(route.id === DEFAULT_ROUTE ? 'Start! Powodzenia w Hamburgu 💪' : 'Start! Powodzenia 💪');
+    if (isWorkout()) {
+      log(`Start treningu: ${workout.name} (FTP ${ftpW()} W, ${ergMethod() === 'off' ? 'ręcznie' : `ERG przez ${ergMethod() === 'ftms' ? 'FTMS' : 'protokół Zwift'}`})`);
+      toast(`Start! ${workout.name} – trenażer sam ustawi moc 💪`, 3500);
+    } else {
+      log(`Start jazdy: ${route.name}`);
+      toast(route.id === DEFAULT_ROUTE ? 'Start! Powodzenia w Hamburgu 💪' : 'Start! Powodzenia 💪');
+    }
     requestWakeLock();
   } else if (session.state === 'running') {
     session.pause();
-    toast('Pauza');
+    showPause();
   } else if (session.state === 'paused') {
-    session.resume();
-    requestWakeLock();
+    resumeRide();
   } else {
     newRide();
   }
@@ -646,8 +1020,30 @@ function onStartButton() {
   autosave();
 }
 
+function resumeRide() {
+  if (session.state !== 'paused') return;
+  session.resume();
+  requestWakeLock();
+  renderStartButton();
+  autosave();
+}
+
+/** Pauza: okno z wyborem „Wznów” albo „Zakończ” (podsumowanie). */
+function showPause() {
+  const dlg = $('pause-dlg');
+  if (dlg.open) return;
+  const parts = [`<b>${fmtTime(isWorkout() ? run.t : session.movingTime)}</b>`];
+  if (isWorkout()) parts.push(esc(workout.name), `zostało ${fmtClock(Math.max(0, run.plan.total - run.t))}`);
+  else parts.push(`${fmt(session.distance / 1000, 2)} z ${fmt(route.total / 1000, 1)} km`);
+  if (session.powerTime > 5) parts.push(`śr. ${fmt(session.avgPower)} W`);
+  $('pause-text').innerHTML = parts.join(' · ');
+  dlg.returnValue = '';
+  dlg.showModal();
+}
+
 function newRide() {
   session = new RideSession();
+  run = isWorkout() ? new WorkoutRun(workout) : null;
   physics.v = 0;
   remove('ride');
   renderStartButton();
@@ -655,21 +1051,27 @@ function newRide() {
 
 function finishRide(reachedFinish) {
   if (session.state === 'finished' || session.state === 'idle') return;
-  if (reachedFinish && session.laps.length < route.laps) session.markLap();
+  const w = isWorkout() && run;
+  if (!w && reachedFinish && session.laps.length < route.laps) session.markLap();
+  if (w && run.plan.test === 'ramp' && !run.rampEnded) run.finishRamp();
   session.finish();
   physics.v = 0;
-  log(`Koniec jazdy: ${fmt(session.distance / 1000, 2)} km, ${fmtTime(session.movingTime)}`);
+  log(w
+    ? `Koniec treningu: ${workout.name}, ${fmtTime(run.t)}, śr. ${fmt(session.avgPower)} W, NP ${fmt(session.np)} W`
+    : `Koniec jazdy: ${fmt(session.distance / 1000, 2)} km, ${fmtTime(session.movingTime)}`);
   const entry = summaryEntry();
   const hist = load('history', []);
   hist.unshift(entry);
   save('history', hist.slice(0, 30));
   remove('ride');
   renderStartButton();
-  showSummary(entry, reachedFinish ? 'META! 🏁' : 'Podsumowanie jazdy');
+  pushTrainer(performance.now(), true); // koniec ERG – trenażer wraca do płaskiej symulacji
+  const title = w ? (reachedFinish ? 'Trening ukończony! 💪' : 'Podsumowanie treningu') : (reachedFinish ? 'META! 🏁' : 'Podsumowanie jazdy');
+  showSummary(entry, title);
 }
 
 function summaryEntry() {
-  return {
+  const e = {
     date: new Date().toISOString(),
     route: route.name,
     distance: session.distance,
@@ -684,11 +1086,22 @@ function summaryEntry() {
     trainerDistance: session.trainerDistance || 0,
     laps: session.laps,
   };
+  if (isWorkout() && run) {
+    const ftp = ftpW();
+    const IF = session.np / ftp;
+    Object.assign(e, {
+      kind: 'workout', route: workout.name, workoutId: workout.id, elapsed: run.t, ftp,
+      if: IF, tss: (session.movingTime / 3600) * IF * IF * 100, intensity: run.intensity,
+      groups: run.summary(), result: run.result, laps: [], trainerDistance: 0,
+    });
+  }
+  return e;
 }
 
-function showSummary(e, title) {
-  $('sum-title').textContent = title;
-  const cell = (label, value, cls = '') => `<div class="${cls}"><span class="label">${label}</span><b>${value}</b></div>`;
+const GARMIN_NOTE = '<div class="full"><span class="label">Garmin i Strava</span><small>Trening do Garmin Connect (Training Status) i na Stravę trafia z zegarka – zapisz aktywność na zegarku.</small></div>';
+const cell = (label, value, cls = '') => `<div class="${cls}"><span class="label">${label}</span><b>${value}</b></div>`;
+
+function routeSummaryHtml(e) {
   let html = cell('Dystans', `${fmt(e.distance / 1000, 2)} km`) + cell('Czas', fmtTime(e.movingTime)) +
     cell('Śr. prędkość', `${fmt(e.avgSpeed * 3.6, 1)} km/h`) + cell('Śr. moc', `${fmt(e.avgPower)} W`) +
     cell('NP', `${fmt(e.np)} W`) + cell('Śr. tętno', e.avgHr ? `${fmt(e.avgHr)} bpm` : '—') +
@@ -701,22 +1114,61 @@ function showSummary(e, title) {
     const rows = e.laps.map((l) => `<tr><td>${l.lap}</td><td>${fmtTime(l.time)}</td><td>${fmt(l.avgSpeed * 3.6, 1)}</td><td>${fmt(l.avgPower)}</td><td>${l.avgHr ? fmt(l.avgHr) : '—'}</td></tr>`).join('');
     html += `<div class="full"><table><tr><th>Pętla</th><th>Czas</th><th>km/h</th><th>W</th><th>bpm</th></tr>${rows}</table></div>`;
   }
-  html += '<div class="full"><span class="label">Garmin i Strava</span><small>Trening do Garmin Connect (Training Status) i na Stravę trafia z zegarka – zapisz aktywność na zegarku.</small></div>';
-  $('sum-body').innerHTML = html;
+  return html + GARMIN_NOTE;
+}
+
+function workoutSummaryHtml(e) {
+  let html = cell('Czas', fmtTime(e.elapsed ?? e.movingTime)) + cell('Śr. moc', `${fmt(e.avgPower)} W`) +
+    cell('NP', `${fmt(e.np)} W`) + cell('IF · TSS', `${fmt(e.if, 2)} · ${fmt(e.tss)}`) +
+    cell('Śr. tętno', e.avgHr ? `${fmt(e.avgHr)} bpm` : '—') + cell('Maks. tętno', e.hrMax ? `${fmt(e.hrMax)} bpm` : '—') +
+    cell('Śr. kadencja', e.avgCadence ? `${fmt(e.avgCadence)} rpm` : '—') + cell('Praca', `${fmt(e.kj)} kJ`);
+  if (e.result) {
+    html += `<div class="full res"><span class="label">Wynik testu – FTP</span><b>${fmt(e.result.ftp)} W</b>` +
+      `<small>75% najlepszej minuty (${fmt(e.result.best60)} W). Dotychczasowe FTP: ${fmt(e.ftp)} W.</small>` +
+      `<button type="button" id="sum-ftp" class="primary">Zapisz FTP ${fmt(e.result.ftp)} W</button></div>`;
+  } else if (e.workoutId === 'ramp') {
+    html += '<div class="full"><span class="label">Test FTP</span><small>Za krótko, żeby policzyć FTP – test liczy najlepszą pełną minutę.</small></div>';
+  }
+  if (e.groups?.length) {
+    const rows = e.groups.slice(0, 16).map((g) => `<tr><td>${esc(g.name)}</td><td>${fmtClock(g.time)}</td><td>${fmt(g.target)}</td><td>${fmt(g.power)}</td>` +
+      `<td>${g.hr ? fmt(g.hr) : '—'}</td><td>${g.cad ? fmt(g.cad) : '—'}</td></tr>`).join('');
+    html += `<div class="full"><table class="w"><tr><th>Odcinek</th><th>Czas</th><th>Cel W</th><th>Śr. W</th><th>bpm</th><th>rpm</th></tr>${rows}</table></div>`;
+  }
+  const intensity = e.intensity && Math.abs(e.intensity - 1) > 0.001 ? `, intensywność na koniec ${fmt(e.intensity * 100)}%` : '';
+  html += `<div class="full"><span class="label">FTP i dystans</span><small>Moce liczone od FTP ${fmt(e.ftp)} W${intensity}. Dystans wirtualny (płaska droga): ${fmt(e.distance / 1000, 1)} km.</small></div>`;
+  return html + GARMIN_NOTE;
+}
+
+function showSummary(e, title) {
+  $('sum-title').textContent = title;
+  $('sum-body').innerHTML = e.kind === 'workout' ? workoutSummaryHtml(e) : routeSummaryHtml(e);
+  const b = $('sum-ftp');
+  if (b && e.result) {
+    b.addEventListener('click', () => {
+      settings.ftp = e.result.ftp;
+      save('settings', settings);
+      log(`FTP zapisane: ${e.result.ftp} W (test rampy)`);
+      b.disabled = true;
+      b.textContent = `Zapisano – FTP ${e.result.ftp} W`;
+      toast(`FTP ${e.result.ftp} W – od teraz treningi liczone od tej mocy`, 4000);
+      lastDraw = 0;
+    });
+  }
   $('summary').showModal();
 }
 
 function showHistory() {
   const hist = load('history', []);
-  $('sum-title').textContent = 'Poprzednie jazdy';
+  $('sum-title').textContent = 'Poprzednie jazdy i treningi';
   if (!hist.length) {
     $('sum-body').innerHTML = '<div class="full">Brak zapisanych jazd.</div>';
   } else {
     const rows = hist.map((e) => {
       const dt = new Date(e.date);
-      return `<tr><td>${dt.toLocaleDateString('pl-PL')}${e.route ? `<small class="rt">${esc(e.route)}</small>` : ''}</td><td>${fmt(e.distance / 1000, 1)}</td><td>${fmtTime(e.movingTime)}</td><td>${fmt(e.avgPower)}</td><td>${fmt(e.np)}</td><td>${e.avgHr ? fmt(e.avgHr) : '—'}</td></tr>`;
+      const km = e.kind === 'workout' ? `TSS ${fmt(e.tss ?? 0)}` : fmt(e.distance / 1000, 1);
+      return `<tr><td>${dt.toLocaleDateString('pl-PL')}${e.route ? `<small class="rt">${esc(e.route)}</small>` : ''}</td><td>${km}</td><td>${fmtTime(e.elapsed ?? e.movingTime)}</td><td>${fmt(e.avgPower)}</td><td>${fmt(e.np)}</td><td>${e.avgHr ? fmt(e.avgHr) : '—'}</td></tr>`;
     }).join('');
-    $('sum-body').innerHTML = `<div class="full"><table><tr><th>Data</th><th>km</th><th>Czas</th><th>Śr. W</th><th>NP</th><th>bpm</th></tr>${rows}</table></div>`;
+    $('sum-body').innerHTML = `<div class="full"><table><tr><th>Data</th><th>km / TSS</th><th>Czas</th><th>Śr. W</th><th>NP</th><th>bpm</th></tr>${rows}</table></div>`;
   }
   $('menu').close();
   $('summary').showModal();
@@ -724,24 +1176,49 @@ function showHistory() {
 
 // ---------- Zapis / wznowienie ----------
 function autosave() {
-  if (session.state === 'running' || session.state === 'paused') {
+  if (!rideInProgress()) return;
+  if (isWorkout() && run) {
+    save('ride', { kind: 'workout', workoutId: workout.id, session: session.toJSON(), run: run.toJSON(), at: Date.now() });
+  } else {
     save('ride', { session: session.toJSON(), gear, routeId: route.id, routeName: route.name, laps: route.laps, at: Date.now() });
   }
 }
 
 function offerResume() {
   const saved = load('ride', null);
-  if (!saved?.session || saved.session.distance < 50) return;
-  if (saved.routeId ? saved.routeId !== route.id || (saved.laps && saved.laps !== route.laps) : saved.routeName !== route.name) return;
-  $('resume-text').textContent = `Przejechane ${fmt(saved.session.distance / 1000, 2)} km w czasie ${fmtTime(saved.session.movingTime)} ` +
-    `(${new Date(saved.at).toLocaleString('pl-PL')}). Wznowić od tego miejsca?`;
+  if (!saved?.session) return;
+  let text;
+  let apply;
+  const when = new Date(saved.at).toLocaleString('pl-PL');
+  if (saved.kind === 'workout') {
+    const w = getWorkout(saved.workoutId);
+    if (!w || !saved.run || !(saved.run.t >= 30)) return;
+    text = `Trening „${w.name}”: ${fmtTime(saved.run.t)} z ${fmtTime(w.total)} (${when}). Wznowić od tego miejsca?`;
+    apply = () => {
+      setPlan({ kind: 'workout', id: w.id });
+      session = RideSession.fromJSON(saved.session);
+      run = WorkoutRun.fromJSON(w, saved.run);
+    };
+  } else {
+    if (saved.session.distance < 50) return;
+    if (saved.routeId ? saved.routeId !== route.id || (saved.laps && saved.laps !== route.laps) : saved.routeName !== route.name) return;
+    text = `Przejechane ${fmt(saved.session.distance / 1000, 2)} km w czasie ${fmtTime(saved.session.movingTime)} (${when}). Wznowić od tego miejsca?`;
+    apply = () => {
+      setPlan({ kind: 'route' });
+      session = RideSession.fromJSON(saved.session);
+      run = null;
+      gear = clampGear(saved.gear ?? gear);
+    };
+  }
+  $('resume-text').textContent = text;
   const dlg = $('resume');
   dlg.addEventListener('close', () => {
     if (dlg.returnValue === 'resume') {
-      session = RideSession.fromJSON(saved.session);
+      apply();
       session.state = 'paused';
-      gear = clampGear(saved.gear ?? gear);
-      toast('Jazda wznowiona – naciśnij „Wznów”, gdy zaczniesz kręcić');
+      applyDashMode();
+      lastDraw = 0;
+      toast('Wznowione – naciśnij „Wznów”, gdy zaczniesz kręcić');
     } else {
       remove('ride');
     }
@@ -783,6 +1260,8 @@ function fillMenu() {
   $('s-shift').value = settings.shiftMode;
   $('s-match').checked = !!settings.garminMatch;
   $('m-match').textContent = matchText();
+  $('s-ftp').value = ftpW();
+  $('s-erg').value = ['auto', 'ftms', 'off'].includes(settings.erg) ? settings.erg : 'auto';
   renderFullscreen();
   $('m-log').value = getLog();
   renderChips();
@@ -798,11 +1277,20 @@ function saveSettings() {
   control.reset();
 }
 
+function openMenu(section = null) {
+  fillMenu();
+  $('menu').showModal();
+  renderRoutes();
+  renderWorkouts();
+  if (section) requestAnimationFrame(() => $(section)?.scrollIntoView({ block: 'start' }));
+}
+
 function bindUi() {
   $('btn-start').addEventListener('click', onStartButton);
   $('btn-up').addEventListener('click', () => shift(+1));
   $('btn-down').addEventListener('click', () => shift(-1));
-  $('btn-menu').addEventListener('click', () => { fillMenu(); $('menu').showModal(); renderRoutes(); });
+  $('btn-menu').addEventListener('click', () => openMenu());
+  $('v-lap').addEventListener('click', () => openMenu(isWorkout() ? 'm-workouts-sec' : 'm-route-sec'));
   $('btn-full').addEventListener('click', toggleFullscreen);
   $('m-btn-full').addEventListener('click', toggleFullscreen);
   $('m-shortcut-url').textContent = shortcutUrl();
@@ -817,9 +1305,9 @@ function bindUi() {
   });
   $('m-btn-icon').addEventListener('click', () => window.open('icons/icon-512.png', '_blank'));
   renderFullscreen();
-  $('chip-trainer').addEventListener('click', () => (trainer.state === 'off' ? choose(trainer) : ($('btn-menu').click())));
-  $('chip-hrm').addEventListener('click', () => (hrm.state === 'off' ? choose(hrm) : ($('btn-menu').click())));
-  $('chip-click').addEventListener('click', () => { const u = clicks.nextFree(); if (u) choose(u); else $('btn-menu').click(); });
+  $('chip-trainer').addEventListener('click', () => (trainer.state === 'off' ? choose(trainer) : openMenu()));
+  $('chip-hrm').addEventListener('click', () => (hrm.state === 'off' ? choose(hrm) : openMenu()));
+  $('chip-click').addEventListener('click', () => { const u = clicks.nextFree(); if (u) choose(u); else openMenu(); });
 
   $('m-btn-trainer').addEventListener('click', () => (trainer.state === 'off' ? choose(trainer) : trainer.disconnect()));
   $('m-btn-hrm').addEventListener('click', () => (hrm.state === 'off' ? choose(hrm) : hrm.disconnect()));
@@ -853,13 +1341,57 @@ function bindUi() {
     $(id).addEventListener('change', saveSettings);
     $(id).addEventListener('input', () => { if (id === 's-diff') $('s-diff-v').textContent = `${$('s-diff').value}%`; });
   }
+  // Treningi mocy: FTP, sposób sterowania, kategorie, wybór.
+  $('s-ftp').addEventListener('change', () => {
+    const v = Math.round(Number($('s-ftp').value));
+    if (!(v >= 80 && v <= 600)) {
+      $('s-ftp').value = ftpW();
+      toast('FTP: wpisz od 80 do 600 W');
+      return;
+    }
+    settings.ftp = v;
+    save('settings', settings);
+    log(`FTP: ${v} W`);
+    renderWorkouts();
+    lastDraw = 0;
+    pushTrainer(performance.now(), true);
+  });
+  $('s-erg').addEventListener('change', () => {
+    const v = $('s-erg').value;
+    settings.erg = ['auto', 'ftms', 'off'].includes(v) ? v : 'auto';
+    save('settings', settings);
+    const all = load(ERG_KEY, {});
+    delete all[matchKey || 'trenazer']; // nowy wybór = sprawdzamy od nowa
+    save(ERG_KEY, all);
+    ergCheck.reset();
+    ergOn = false;
+    $('m-erg').textContent = ergText();
+    applyDashMode();
+    pushTrainer(performance.now(), true);
+  });
+  $('w-cats').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-cat]');
+    if (!b) return;
+    workoutCat = b.dataset.cat;
+    renderWorkouts();
+  });
+  $('m-workouts').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-act="use"]');
+    const id = btn?.closest('.wc')?.dataset.id;
+    if (!id || !selectWorkout(id)) return;
+    $('menu').close();
+    toast(`${workout.name} – naciśnij Start${ftpSet() ? '' : `. FTP na razie ${ftpW()} W – ustaw swoje w ☰`}`, 5000);
+  });
   // Trasy: lista w ustawieniach i wczytywanie plików.
   $('m-routes').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-act]');
     const id = btn?.closest('.rc')?.dataset.id;
     if (!btn || !id) return;
     if (btn.dataset.act === 'use') {
-      if (switchRoute(id)) toast(`Trasa: ${route.name} – ${fmt(route.total / 1000, 1)} km`, 3500);
+      if (switchRoute(id)) {
+        $('menu').close();
+        toast(`Trasa: ${route.name} – ${fmt(route.total / 1000, 1)} km. Naciśnij Start.`, 3500);
+      }
     } else if (btn.dataset.act === 'laps') setRouteLaps(id, Number(btn.dataset.d));
     else if (btn.dataset.act === 'del') deleteRoute(id, btn);
   });
@@ -884,9 +1416,14 @@ function bindUi() {
     pending?.abort?.abort();
     pending = null;
   });
+  // Pauza: „Wznów” albo „Zakończ i pokaż podsumowanie”. Zamknięcie bez wyboru = jazda zostaje na pauzie.
+  $('pause-dlg').addEventListener('close', () => {
+    const v = $('pause-dlg').returnValue;
+    if (v === 'resume') resumeRide();
+    else if (v === 'finish' && rideInProgress()) finishRide(false);
+  });
   $('m-btn-finish').addEventListener('click', () => {
-    if (session.state === 'running' || session.state === 'paused') { $('menu').close(); finishRide(false); }
-    else toast('Brak trwającej jazdy');
+    if (rideInProgress()) { $('menu').close(); finishRide(false); } else toast('Brak trwającej jazdy');
   });
   // Potwierdzenie drugim naciśnięciem (bez okna confirm, które w niektórych przeglądarkach nie działa).
   let resetArmed = 0;
@@ -897,7 +1434,7 @@ function bindUi() {
       btn.textContent = 'Wyzeruj';
       newRide();
       $('menu').close();
-      toast('Wyzerowano – trasa od km 0');
+      toast(isWorkout() ? 'Wyzerowano – trening od początku' : 'Wyzerowano – trasa od km 0');
     } else {
       resetArmed = Date.now();
       btn.textContent = 'Na pewno? Naciśnij ponownie';
@@ -905,7 +1442,6 @@ function bindUi() {
     }
   });
   $('m-btn-history').addEventListener('click', showHistory);
-  $('m-btn-bridge').addEventListener('click', runBridgeTest);
   $('m-btn-copy').addEventListener('click', async () => {
     const text = getLog();
     try { await navigator.clipboard.writeText(text); toast('Skopiowano dziennik'); } catch {
@@ -931,56 +1467,6 @@ function bindUi() {
   window.addEventListener('orientationchange', () => { lastDraw = 0; setTimeout(() => { lastDraw = 0; }, 500); });
 }
 
-// ---------- Test KICKR Bridge ----------
-// Czy trenażer przekazuje przyciski manetek, które sam trzyma (połączone w Zwift przez trenażer)?
-// Nagrywamy wszystko, co przysyła w protokole Zwift, a zawodnik naciska kolejne przyciski według poleceń.
-let bridgeRun = null;
-
-async function runBridgeTest() {
-  if (bridgeRun) { bridgeRun.abort = true; return; } // drugie naciśnięcie = przerwij
-  if (!trainer?.connected || trainer.mode !== 'native' || !(trainer.hub || settings.demo)) {
-    toast('Najpierw połącz trenażer (natywne biegi) – test sprawdza, co przysyła trenażer.', 5000);
-    return;
-  }
-  if (clicks.units.some((u) => deviceState(u) !== 'off')) {
-    toast('Najpierw rozłącz manetki w aplikacji – w teście trzyma je trenażer (KICKR Bridge).', 6000);
-    return;
-  }
-  const rec = new BridgeRecorder();
-  const run = (bridgeRun = { abort: false });
-  trainer.sniffer = (ch, bytes, t) => rec.record(ch, bytes, t);
-  $('m-btn-bridge').textContent = 'Przerwij';
-  log(`KICKR Bridge: test – start (trenażer ${trainer.name || '?'})`);
-  try {
-    trainer.requestHubInfo?.();
-    $('bridge-step').hidden = false;
-    $('bridge-step').scrollIntoView({ block: 'center', behavior: 'smooth' });
-    for (const [i, st] of BRIDGE_STEPS.entries()) {
-      rec.setStep(st.key);
-      const end = Date.now() + st.ms;
-      while (Date.now() < end) {
-        if (run.abort) throw new Error('przerwany');
-        $('bridge-step').hidden = false;
-        $('bridge-step').innerHTML = `<b>${i + 1}/${BRIDGE_STEPS.length}</b> ${st.text} <small>${Math.ceil((end - Date.now()) / 1000)} s</small>`;
-        await new Promise((r) => setTimeout(r, 250));
-      }
-    }
-    const result = rec.analyze();
-    for (const line of rec.report(result)) log(line);
-    $('m-bridge').textContent = VERDICT_TEXT[result.verdict];
-    toast(VERDICT_TEXT[result.verdict], 9000);
-  } catch (e) {
-    $('m-bridge').textContent = 'Test przerwany.';
-    log(`KICKR Bridge: test przerwany (${e?.message || e})`);
-  } finally {
-    trainer.sniffer = null;
-    bridgeRun = null;
-    $('bridge-step').hidden = true;
-    $('m-btn-bridge').textContent = 'Rozpocznij';
-    $('m-log').value = getLog();
-  }
-}
-
 // ---------- Ostrzeżenie o manetkach ----------
 // Manetka wybrana przez użytkownika, a niepołączona dłużej niż 5 s, albo zablokowana lewa: widoczny pasek u góry
 // z tym, co zrobić w trakcie jazdy (lżejszy bieg przyciskiem B na prawej, −/+ na ekranie, ponowne połączenie).
@@ -1002,10 +1488,11 @@ function clickAlert() {
   if (!p) return null;
   const other = p.u.peer;
   const rightOk = ok(other) && other.side !== 'left';
+  const what = ergDash() ? 'Mniejsza intensywność' : 'Lżejszy bieg';
   let fix;
-  if (p.u.side === 'left' && rightOk) fix = 'Lżejszy bieg: przycisk <b>B</b> na prawej manetce albo − na ekranie.';
-  else if (p.u.side === 'right' && ok(other)) fix = 'Cięższy bieg: + na ekranie.';
-  else fix = 'Biegi zmienisz przyciskami −/+ na ekranie.';
+  if (p.u.side === 'left' && rightOk) fix = `${what}: przycisk <b>B</b> na prawej manetce albo − na ekranie.`;
+  else if (p.u.side === 'right' && ok(other)) fix = `${ergDash() ? 'Większa intensywność' : 'Cięższy bieg'}: + na ekranie.`;
+  else fix = `${ergDash() ? 'Intensywność' : 'Biegi'} zmienisz przyciskami −/+ na ekranie.`;
   const name = p.u.displayName;
   const html = p.kind === 'locked'
     ? `<span><b>${name} zablokowana</b> – bez odblokowania w aplikacji Zwift nie wysyła przycisków. ${fix}</span>`
@@ -1108,7 +1595,14 @@ async function init() {
     return;
   }
   log(`Trasa: ${routeInfoText()}`);
+  // Domyślnie trasa; trening mocy wybrany w tej sesji (np. przed odświeżeniem strony) zostaje wybrany.
+  setPlan(plan?.kind === 'workout' && getWorkout(plan.id) ? { kind: 'workout', id: plan.id } : { kind: 'route' });
+  if (isWorkout()) {
+    run = new WorkoutRun(workout);
+    log(`Trening: ${workout.name} (FTP ${ftpW()} W)`);
+  }
   createDevices();
+  applyDashMode();
   renderStartButton();
   offerResume();
   setInterval(tick, 250);

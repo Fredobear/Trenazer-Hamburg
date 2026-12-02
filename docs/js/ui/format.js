@@ -20,6 +20,22 @@ export function fmtTime(sec) {
   return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+/** Krótki czas: m:ss, od godziny g:mm:ss. */
+export function fmtClock(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '—';
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+}
+
+/** Długość treningu: „45 min”, „1:05 h”. */
+export function fmtDur(sec) {
+  const m = Math.round(sec / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} h`;
+}
+
 /** Nachylenie (ułamek) jako „+3,7”. */
 export function fmtGrade(g) {
   const pct = g * 100;

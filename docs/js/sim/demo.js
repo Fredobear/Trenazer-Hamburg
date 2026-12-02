@@ -20,6 +20,7 @@ class DemoDevice extends EventTarget {
  * Wirtualny zawodnik: chce jechać z mocą docelową (strzałki ↑/↓ zmieniają ją o 10 W)
  * i dopasowuje kadencję do oporu – jak człowiek na trenażerze. Opór jak w KICKR z natywnymi biegami:
  * przy kadencji c i przełożeniu R prędkość wirtualna v = c·R·obwód koła, a moc jak na drodze przy tej prędkości.
+ * W trybie ERG (treningi mocy) trenażer trzyma zadaną moc, a zawodnik kręci z zalecaną kadencją.
  */
 export class DemoTrainer extends DemoDevice {
   constructor() {
@@ -32,10 +33,11 @@ export class DemoTrainer extends DemoDevice {
     this.native = { ratio: 2.4, grade: 0, riderKg: 75, bikeKg: 9, cw: 0.3, crr: 0.004 };
     this.ackRatio = null;
     this.power = 0;
+    this.erg = null; // tryb ERG: moc trzymana przez trenażer [W]
+    this.cadenceHint = null; // zalecana kadencja w treningu mocy (np. 60 w odcinkach siłowych)
     // Jak bardzo model oporu trenażera różni się od fizyki aplikacji (1 = tak samo). Prawdziwy KICKR
-    // w pierwszej jeździe liczył opór powietrza ~0,6× – do testów dopasowania prędkości (speedMatch).
+    // w pierwszej jeździe liczył opór powietrza ~0,6× – do testów tej samej prędkości w zegarku.
     this.aeroFactor = 1;
-    this.sniffer = null; // test KICKR Bridge w trybie demo: stałe „dane jazdy”, bez przycisków
   }
 
   connect() {
@@ -50,9 +52,12 @@ export class DemoTrainer extends DemoDevice {
   setNative(s) {
     this.native = { ...this.native, ...s };
     this.ackRatio = this.native.ratio;
+    this.erg = null;
   }
 
-  setSimulation(p) { this.sim = p; }
+  setSimulation(p) { this.sim = p; this.erg = null; }
+
+  setErg(watts) { this.erg = Math.max(0, Math.round(watts)); }
 
   /** Prędkość widziana przez trenażer [m/s] i moc potrzebna przy obecnej kadencji [W]. */
   load() {
@@ -69,15 +74,21 @@ export class DemoTrainer extends DemoDevice {
   }
 
   tick() {
-    const { need } = this.load();
-    const err = (this.targetPower - need) / Math.max(60, this.targetPower);
-    this.cadence = Math.max(55, Math.min(115, this.cadence * (1 + 0.05 * err)));
-    const { v, need: now } = this.load();
-    this.power = Math.max(0, now + (Math.random() - 0.5) * 14);
+    if (this.erg != null) {
+      // ERG: kadencja dąży do zalecanej, moc = zadana (trenażer dopasowuje opór).
+      const want = this.cadenceHint || 88;
+      this.cadence += (want - this.cadence) * 0.15 + (Math.random() - 0.5) * 1.5;
+      this.power = this.cadence > 25 ? Math.max(0, this.erg + (Math.random() - 0.5) * 12) : 0;
+    } else {
+      const { need } = this.load();
+      const err = (this.targetPower - need) / Math.max(60, this.targetPower);
+      this.cadence = Math.max(55, Math.min(115, this.cadence * (1 + 0.05 * err)));
+      this.power = Math.max(0, this.load().need + (Math.random() - 0.5) * 14);
+    }
+    const { v } = this.load();
     this.dispatchEvent(new CustomEvent('data', {
       detail: { power: Math.round(this.power), cadence: Math.round(this.cadence), speedKmh: v * 3.6, t: performance.now() },
     }));
-    this.sniffer?.('async', Uint8Array.of(0x03, 0x08, 0x00), Date.now());
   }
 }
 

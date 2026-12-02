@@ -7,6 +7,7 @@
 //    00000003-… polecenia (zapis bez odpowiedzi), 00000004-… odpowiedzi (wskazania), 00000002-… dane (powiadomienia),
 //  - uzgodnienie: „RideOn” + 02 01, trenażer odpowiada „RideOn” + 02 00,
 //  - polecenie = bajt 0x04 + protobuf HubCommand:
+//      pole 3 PowerTarget [W] – trenażer sam trzyma tę moc (tryb ERG, treningi mocy),
 //      pole 4 SimulationParam { 1: wiatr, 2: nachylenie ×100 [%] (sint32), 3: Cw ×10000 [kg/m], 4: Crr ×100000 }
 //      pole 5 PhysicalParam   { 2: przełożenie ×10000, 4: masa roweru ×100 [kg], 5: masa zawodnika ×100 [kg] }
 //  - od trenażera: 0x03 dane jazdy { 1: moc, 2: kadencja, 3: prędkość ×100, 4: tętno },
@@ -58,6 +59,11 @@ export function simulationCommand({ grade = 0, wind, cw, crr }) {
   if (cw != null) inner.push(...vField(3, cw * 10000));
   if (crr != null) inner.push(...vField(4, crr * 100000));
   return new Uint8Array([0x04, ...lenField(4, inner)]);
+}
+
+/** Stała moc [W] – tryb ERG (HubCommand pole 3, PowerTarget). Po ERG trenażer dostaje znów pełną konfigurację symulacji. */
+export function powerTargetCommand(watts) {
+  return new Uint8Array([0x04, ...vField(3, Math.max(0, Math.min(4000, Math.round(Number(watts) || 0))))]);
 }
 
 /** Pola protobuf jednego poziomu: [{ field, wire, value }] lub [{ field, wire, bytes }]. */

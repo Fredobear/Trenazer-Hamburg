@@ -23,7 +23,7 @@
       <button class="chip" id="chip-hrm" data-state="off" title="Połącz pulsometr"><span class="dot"></span><span>Tętno</span></button>
       <button class="chip" id="chip-click" title="Połącz manetki"><span class="dots"><span class="dot" id="dot-click-0" data-state="off"></span><span class="dot" id="dot-click-1" data-state="off"></span></span><span>Manetki</span></button>
     </div>
-    <div class="lap" id="v-lap">Pętla 1/2</div>
+    <button type="button" class="lap" id="v-lap" title="Trasa albo trening mocy – zmień">Pętla 1/2</button>
     <button class="icon" id="btn-full" aria-label="Pełny ekran" title="Pełny ekran" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button class="icon" id="btn-menu" aria-label="Ustawienia">☰</button>
   </header>
@@ -31,36 +31,36 @@
   <main class="dash">
     <section class="hero">
       <div class="tile grade" id="tile-grade">
-        <div class="label">Nachylenie</div>
-        <div class="value"><span id="v-grade">0,0</span><span class="unit">%</span></div>
+        <div class="label" id="l-grade">Nachylenie</div>
+        <div class="value"><span id="v-grade">0,0</span><span class="unit" id="u-grade">%</span></div>
         <div class="sub" id="v-grade-sub">płasko</div>
       </div>
       <div class="tile speed">
-        <div class="label">Prędkość</div>
-        <div class="value"><span id="v-speed">0,0</span><span class="unit">km/h</span></div>
+        <div class="label" id="l-speed">Prędkość</div>
+        <div class="value"><span id="v-speed">0,0</span><span class="unit" id="u-speed">km/h</span></div>
         <div class="sub" id="v-speed-sub">śr. <b>—</b> km/h</div>
       </div>
     </section>
 
     <section class="grid">
-      <div class="tile"><div class="label">Moc 3 s</div><div class="value"><span id="v-power">—</span><span class="unit">W</span></div></div>
+      <div class="tile"><div class="label" id="l-power">Moc 3 s</div><div class="value"><span id="v-power">—</span><span class="unit" id="u-power">W</span></div></div>
       <div class="tile"><div class="label">Tętno</div><div class="value"><span id="v-hr">—</span><span class="unit">bpm</span></div></div>
-      <div class="tile"><div class="label">Kadencja</div><div class="value"><span id="v-cad">—</span><span class="unit">rpm</span></div></div>
-      <div class="tile gear"><div class="label">Bieg</div><div class="value"><span id="v-gear">12</span><span class="unit">/24</span></div><div class="sub"><span class="lw">przełożenie</span><span class="sw">przeł.</span> <b id="v-ratio">2,40</b></div></div>
-      <div class="tile"><div class="label">Dystans</div><div class="value"><span id="v-dist">0,00</span><span class="unit">km</span></div><div class="sub"><span class="lw">do mety</span><span class="sw">meta</span> <b id="v-togo">—</b></div></div>
-      <div class="tile"><div class="label">Czas</div><div class="value"><span id="v-time">0:00:00</span></div><div class="sub">meta ~<b id="v-eta">—</b></div></div>
+      <div class="tile"><div class="label" id="l-cad">Kadencja</div><div class="value"><span id="v-cad">—</span><span class="unit">rpm</span></div></div>
+      <div class="tile gear"><div class="label" id="l-gear">Bieg</div><div class="value"><span id="v-gear">12</span><span class="unit" id="u-gear">/24</span></div><div class="sub" id="s-gear"><span class="lw">przełożenie</span><span class="sw">przeł.</span> <b id="v-ratio">2,40</b></div></div>
+      <div class="tile"><div class="label">Dystans</div><div class="value"><span id="v-dist">0,00</span><span class="unit">km</span></div><div class="sub" id="s-dist"><span class="lw">do mety</span><span class="sw">meta</span> <b id="v-togo">—</b></div></div>
+      <div class="tile"><div class="label">Czas</div><div class="value"><span id="v-time">0:00:00</span></div><div class="sub" id="s-time">meta ~<b id="v-eta">—</b></div></div>
     </section>
 
     <section class="avgs">
       <div><span class="label">Śr. moc</span><b id="a-power">—</b><small>W</small></div>
-      <div><span class="label">Śr. prędkość</span><b id="a-speed">—</b><small>km/h</small></div>
+      <div><span class="label" id="l-a-speed">Śr. prędkość</span><b id="a-speed">—</b><small id="u-a-speed">km/h</small></div>
       <div><span class="label">Śr. tętno</span><b id="a-hr">—</b><small>bpm</small></div>
       <div><span class="label">NP</span><b id="a-np">—</b><small>W</small></div>
     </section>
 
     <section class="charts">
-      <canvas id="c-ahead" aria-label="Najbliższe kilometry"></canvas>
-      <canvas id="c-profile" aria-label="Profil całej trasy"></canvas>
+      <canvas id="c-ahead" aria-label="Najbliższe kilometry albo minuty treningu"></canvas>
+      <canvas id="c-profile" aria-label="Profil całej trasy albo całego treningu"></canvas>
     </section>
   </main>
 
@@ -80,7 +80,7 @@
         <div class="row"><span>Pulsometr <small id="m-hrm">—</small></span><button type="button" id="m-btn-hrm">Połącz</button></div>
         <div class="row"><span><span id="m-click-0-title">Manetka 1</span> <small id="m-click-0">—</small></span><button type="button" id="m-btn-click-0">Połącz</button></div>
         <div class="row"><span><span id="m-click-1-title">Manetka 2</span> <small id="m-click-1">—</small></span><button type="button" id="m-btn-click-1">Połącz</button></div>
-        <p class="hint">Manetki łączysz osobno, jedną po drugiej. Przed wyborem naciśnij przycisk na manetce, żeby się obudziła (obie nazywają się „Zwift Click”), i nie wybieraj trenażera. <b>Prawa sama wystarczy:</b> „+” = cięższy bieg, „B” = lżejszy. Lewa: „−” = lżejszy, ale bez odblokowania w aplikacji Zwift po minucie przestaje wysyłać przyciski – wtedy zmieniaj w dół przyciskiem „B”. Odblokowanie na ~dobę: pełna aplikacja Zwift, połącz trenażer i obie manetki, 3 minuty, zamknij Zwift. Nie łącz manetek przez trenażer (ikona trenażera w Zwift).</p>
+        <p class="hint">Manetki łączysz osobno, jedną po drugiej. Przed wyborem naciśnij przycisk na manetce, żeby się obudziła (obie nazywają się „Zwift Click”), i nie wybieraj trenażera. <b>Prawa sama wystarczy:</b> „+” = cięższy bieg, „B” = lżejszy. Lewa: „−” = lżejszy, ale bez odblokowania w aplikacji Zwift po minucie przestaje wysyłać przyciski – wtedy zmieniaj w dół przyciskiem „B”. Manetek nie paruj z trenażerem (KICKR Bridge) – wtedy trzyma je trenażer i aplikacja ich nie widzi.</p>
         <label class="row"><span>Zmiana biegów <small id="m-shift">—</small></span>
           <select id="s-shift">
             <option value="auto">W trenażerze – od razu, jak Zwift/Rouvy</option>
@@ -105,7 +105,7 @@
         <label class="row"><span>Realizm podjazdów <small id="s-diff-v">100%</small></span><input type="range" id="s-diff" min="30" max="100" step="5"></label>
       </section>
 
-      <section>
+      <section id="m-route-sec">
         <h3>Trasa</h3>
         <div id="m-routes" class="routes"></div>
         <p class="hint" id="m-route">—</p>
@@ -113,11 +113,26 @@
         <input type="file" id="f-gpx" hidden>
       </section>
 
+      <section id="m-workouts-sec">
+        <h3>Trening mocy – zamiast trasy</h3>
+        <p class="hint">Trenażer sam trzyma zadaną moc (tryb ERG), Ty tylko kręcisz – kadencja według opisu odcinka. Moce liczone od Twojego FTP. Przyciski −/+ (i manetki) zmieniają intensywność o 2%. Powrót do trasy: „Jedź tą trasą” wyżej.</p>
+        <label class="row"><span>FTP – moc progowa <small id="m-ftp">—</small></span><span><input type="number" id="s-ftp" min="80" max="600" step="1" inputmode="numeric"> W</span></label>
+        <label class="row"><span>Sterowanie mocą <small id="m-erg">—</small></span>
+          <select id="s-erg">
+            <option value="auto">Trenażer trzyma moc (ERG)</option>
+            <option value="ftms">ERG przez FTMS – awaryjnie</option>
+            <option value="off">Ręcznie – sam dobierasz biegi</option>
+          </select>
+        </label>
+        <div class="cats" id="w-cats"></div>
+        <div id="m-workouts" class="routes"></div>
+      </section>
+
       <section>
         <h3>Jazda</h3>
-        <div class="row"><span>Zakończ i pokaż podsumowanie</span><button type="button" id="m-btn-finish">Zakończ</button></div>
-        <div class="row"><span>Zacznij od nowa (km 0)</span><button type="button" id="m-btn-reset" class="danger">Wyzeruj</button></div>
-        <div class="row"><span>Poprzednie jazdy</span><button type="button" id="m-btn-history">Pokaż</button></div>
+        <div class="row"><span>Zakończ i pokaż podsumowanie <small>to samo co Pauza → Zakończ</small></span><button type="button" id="m-btn-finish">Zakończ</button></div>
+        <div class="row"><span>Zacznij od nowa</span><button type="button" id="m-btn-reset" class="danger">Wyzeruj</button></div>
+        <div class="row"><span>Poprzednie jazdy i treningi</span><button type="button" id="m-btn-history">Pokaż</button></div>
         <p class="hint">Ekran ma być stale włączony: w iPhonie ustaw Ustawienia → Ekran i jasność → Autoblokada → Nigdy (na czas jazdy).</p>
       </section>
 
@@ -137,9 +152,6 @@
 
       <section>
         <h3>Diagnostyka</h3>
-        <div class="row"><span>Test: obie manetki przez trenażer (KICKR Bridge) <small id="m-bridge">sprawdza, czy trenażer przekazuje przyciski manetek</small></span><button type="button" id="m-btn-bridge">Rozpocznij</button></div>
-        <div id="bridge-step" class="bridge-step" hidden></div>
-        <p class="hint">Przed testem: w pełnej aplikacji Zwift połącz trenażer, a manetki <b>przez trenażer</b> (ikona trenażera przy manetce; potrzebny aktualny firmware KICKR). Sprawdź, że zmieniają biegi, i zamknij Zwift całkowicie. Tutaj połącz tylko trenażer (bez manetek), nie pedałuj i trzymaj manetki w dłoniach. Test trwa ok. 45 s – potem skopiuj dziennik i wyślij go.</p>
         <textarea id="m-log" readonly rows="8"></textarea>
         <div class="row"><span><small id="m-diag">—</small></span><button type="button" id="m-btn-copy">Kopiuj dziennik</button></div>
       </section>
@@ -159,6 +171,17 @@
       <div class="row" id="r-laps-row"><span>Liczba pętli <small id="r-total">—</small></span><span class="stepper"><button type="button" id="r-laps-minus" aria-label="Mniej pętli">−</button><b id="r-laps">1</b><button type="button" id="r-laps-plus" aria-label="Więcej pętli">+</button></span></div>
       <p class="hint warn" id="r-note" hidden></p>
       <div class="row end"><button value="cancel">Anuluj</button><button type="button" id="r-btn-save" class="primary">Zapisz i jedź</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="pause-dlg">
+    <form method="dialog" class="sheet small pause">
+      <h2>Pauza</h2>
+      <p id="pause-text" class="pause-text"></p>
+      <div class="pause-btns">
+        <button value="resume" class="primary">▶ Wznów</button>
+        <button value="finish" class="stop">■ Zakończ i pokaż podsumowanie</button>
+      </div>
     </form>
   </dialog>
 

@@ -1,7 +1,8 @@
 // Dziennik diagnostyczny (pokazywany w aplikacji, do skopiowania przy zgłaszaniu problemów).
-// Zapisywany w pamięci przeglądarki, więc po zamknięciu i ponownym otwarciu aplikacji widać też poprzednią sesję
-// (np. co działo się z manetką w trakcie jazdy, która skończyła się przeładowaniem strony).
-const MAX = 500;
+// Zapisywany w pamięci przeglądarki razem z poprzednimi sesjami (ostatnie ~700 wpisów), więc po zamknięciu
+// i ponownym otwarciu aplikacji – nawet kilka razy – widać też, co działo się wcześniej w trakcie jazdy.
+const MAX = 500; // wpisy bieżącej sesji w pamięci
+const KEEP = 700; // wpisy zapisywane w telefonie (poprzednie sesje + bieżąca)
 const KEY = 'th.log';
 const lines = [];
 const listeners = new Set();
@@ -10,14 +11,20 @@ const store = (() => {
   try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
 })();
 
-// Poprzednia sesja (ostatnie wpisy) – osobno, żeby nie mieszać z bieżącą.
+const started = (() => {
+  try { return new Date().toLocaleString('pl-PL'); } catch { return new Date().toISOString(); }
+})();
+const header = `--- sesja ${started} ---`;
+
+// Poprzednie sesje – osobno, żeby nie mieszać z bieżącą.
 let previous = [];
-try { previous = (store?.getItem(KEY) || '').split('\n').filter(Boolean).slice(-300); } catch { previous = []; }
+try { previous = (store?.getItem(KEY) || '').split('\n').filter(Boolean).slice(-KEEP); } catch { previous = []; }
+if (previous.length && !previous[0].startsWith('---')) previous.unshift('--- poprzednia sesja ---');
 
 let saveTimer = null;
 function persist() {
   saveTimer = null;
-  try { store?.setItem(KEY, lines.join('\n')); } catch { /* brak miejsca – trudno */ }
+  try { store?.setItem(KEY, [...previous, header, ...lines].slice(-KEEP).join('\n')); } catch { /* brak miejsca – trudno */ }
 }
 
 export function log(...parts) {
@@ -35,9 +42,7 @@ function safeJson(x) {
   try { return JSON.stringify(x); } catch { return String(x); }
 }
 
-export const getLog = () => (previous.length
-  ? `--- poprzednia sesja ---\n${previous.join('\n')}\n--- ta sesja (${new Date().toLocaleDateString('pl-PL')}) ---\n`
-  : '') + lines.join('\n');
+export const getLog = () => [...previous, `--- ta sesja (${started}) ---`, ...lines].join('\n');
 
 export function onLog(fn) {
   listeners.add(fn);

@@ -1,6 +1,6 @@
 # Trenażer – IRONMAN Hamburg
 
-Darmowy symulator jazdy po trasie rowerowej **IRONMAN Hamburg** dla trenażera **Wahoo KICKR CORE 2** (wersja Zwift Cog & Click), manetek **Zwift Click v2** i pulsometru **Garmin**. Działa w przeglądarce na iPhonie (darmowa aplikacja Bluefy), bez instalowania czegokolwiek z App Store poza nią i bez żadnych opłat. Oprócz Hamburga pojedziesz po **dowolnej trasie z pliku GPX lub TCX** – aplikacja sama ją rozpozna i przygotuje pod trenażer.
+Darmowy symulator jazdy po trasie rowerowej **IRONMAN Hamburg** dla trenażera **Wahoo KICKR CORE 2** (wersja Zwift Cog & Click), manetek **Zwift Click v2** i pulsometru **Garmin**. Działa w przeglądarce na iPhonie (darmowa aplikacja Bluefy), bez instalowania czegokolwiek z App Store poza nią i bez żadnych opłat. Oprócz Hamburga pojedziesz po **dowolnej trasie z pliku GPX lub TCX** – aplikacja sama ją rozpozna i przygotuje pod trenażer. Zamiast trasy możesz wybrać jeden z **18 treningów mocy pod IRONMAN** (wydolność, prędkość, siła, test FTP) – wtedy trenażer sam trzyma zadaną moc.
 
 ## Co pokazuje ekran
 
@@ -9,7 +9,9 @@ Darmowy symulator jazdy po trasie rowerowej **IRONMAN Hamburg** dla trenażera *
 - Prędkość (z modelu fizycznego), moc (średnia z 3 s), tętno, kadencja, bieg z przełożeniem, dystans i dystans do mety, czas jazdy, prognoza czasu na mecie.
 - **Zakręty**: przed ostrymi zakrętami i agrafką prędkość spada jak na prawdziwej trasie. Pod prędkością pojawia się napis „zakręt za 120 m · max 28 km/h”, a na wykresie najbliższych kilometrów żółta przerywana linia z tą prędkością.
 - **Średnie**: moc, prędkość, tętno oraz NP (moc znormalizowana). Po każdej pętli pokazuje międzyczas.
-- Po mecie podsumowanie z międzyczasami pętli. Ustawienia → „Poprzednie jazdy” pokazuje historię.
+- Po mecie podsumowanie z międzyczasami pętli. Ustawienia → „Poprzednie jazdy i treningi” pokazuje historię.
+
+**Pauza i koniec jazdy:** przycisk **Pauza** otwiera okno z dwoma przyciskami: **Wznów** albo **Zakończ i pokaż podsumowanie**. Po „Zakończ” od razu pojawia się podsumowanie (czas, moc, NP, tętno, kadencja, praca, a w treningu mocy także IF, TSS i tabela interwałów). Nie trzeba niczego szukać w ustawieniach. Wznowienie po pauzie: „Wznów” w oknie albo duży przycisk na dole.
 
 ## Jak jeździć (iPhone)
 
@@ -67,21 +69,14 @@ Przewyższenia zegarek nie zapisze. Trening w pomieszczeniu nie ma wysokości, a
 - **Prawa** zasypia po minucie bez naciśnięć. Aplikacja podtrzymuje ją krótkim sygnałem co 3 s. Jeśli mimo to zaśnie, aplikacja przejdzie na odnawianie połączenia co 50 s bez naciśnięć. Gdyby po odnowieniu prawa nie wróciła w 8 s, aplikacja więcej jej w tej jeździe nie rozłącza i od razu o tym informuje.
 - **Gdy manetka nie działa** (rozłączona dłużej niż 5 s albo zablokowana), u góry ekranu pojawia się pasek z instrukcją, co nacisnąć, i przyciskiem „Połącz”. Przyciski −/+ na ekranie działają zawsze.
 
-### Test: obie manetki przez trenażer (KICKR Bridge)
-
-Od firmware ze stycznia 2026 KICKR CORE 2 może sam trzymać połączenie z manetkami Click v2 („KICKR Bridge”, ustawiane w Zwift). Jeśli trenażer przekazuje ich przyciski dalej, aplikacja mogłaby je odbierać przez trenażer. Wtedy obie manetki działałyby bez codziennego odblokowania. Formatu nikt nie opisał, więc w aplikacji jest test (*Ustawienia → Diagnostyka → Test: obie manetki przez trenażer*):
-
-1. W pełnej aplikacji Zwift połącz trenażer, a manetki **przez trenażer**: przy manetce ma być ikona trenażera, a firmware KICKR musi być aktualny. Sprawdź, że zmieniają biegi, i zamknij Zwift całkowicie.
-2. W aplikacji połącz tylko trenażer, bez manetek. Nie pedałuj, trzymaj manetki w dłoniach.
-3. Naciśnij „Rozpocznij” i rób to, co pokazuje aplikacja: po kolei „−”, „+”, „B” i strzałki. Test trwa ok. 45 s.
-4. Aplikacja pokaże wynik: przekazuje / przysyła coś nieznanego / nic. Skopiuj dziennik („Kopiuj dziennik”) i wyślij go Claude'owi.
-
-Po teście, przed zwykłą jazdą, połącz manetki w Zwift z powrotem bezpośrednio (bez ikony trenażera). Inaczej trzyma je trenażer i aplikacja ich nie zobaczy.
+- **KICKR Bridge (manetki przez trenażer) – sprawdzone 1 grudnia 2026, nie działa.** Trenażer z manetkami połączonymi przez KICKR Bridge nie przekazał aplikacji żadnego naciśnięcia, a ustawić tego w Zwift bez subskrypcji się nie dało. Test usunięto z aplikacji. Zostaje prawa manetka: „+” i „B”. Manetek nie paruj z trenażerem: wtedy trzyma je trenażer i aplikacja ich nie widzi.
 
 ## Gdy coś się rozłącza
 
 - Krótkie przerwy aplikacja wznawia sama, zwykle w 1–2 s. Tętno zostaje wtedy na ekranie do 15 s.
-- W ustawieniach przy urządzeniu widać liczbę przerw w połączeniu, a w *Diagnostyce* dokładny czas każdej przerwy i powrotu. Dziennik zapisuje się w telefonie, więc po zamknięciu i ponownym otwarciu aplikacji widać też poprzednią jazdę. Przy problemie użyj „Kopiuj dziennik” i wklej go Claude'owi.
+- **Połączenie „zawieszone”:** czasem iPhone nie zgłasza zerwania połączenia, a polecenia do trenażera przestają dochodzić (w dzienniku „błąd zapisu (2)”) i opór się nie zmienia. Gdy zapisy nie przechodzą od 3 s, aplikacja sama rozłącza i łączy trenażer od nowa (najwyżej raz na minutę).
+- W ustawieniach przy urządzeniu widać liczbę przerw w połączeniu, a w *Diagnostyce* dokładny czas każdej przerwy i powrotu. Dziennik zapisuje się w telefonie razem z kilkoma poprzednimi otwarciami aplikacji (ok. 700 ostatnich wpisów), więc widać też wcześniejsze jazdy. Przy problemie użyj „Kopiuj dziennik” i wklej go Claude'owi.
+- Gdy Bluefy przy wyborze urządzenia zgłasza sam kod błędu (np. „2”), to zwykle chwilowy problem Bluetooth w iPhonie (bywa, gdy urządzenie trzyma inne połączenie). Spróbuj ponownie za chwilę, a jeśli nie pomaga, wyłącz i włącz Bluetooth albo zamknij i otwórz Bluefy.
 - Pulsometr może mieć ograniczoną liczbę połączeń Bluetooth. Jeśli zegarek łączy się z nim przez Bluetooth, może zabierać połączenie telefonowi. Lepiej, żeby zegarek używał ANT+: w ustawieniach czujników zegarka sprawdź typ połączenia pulsometru.
 
 ## Trasa
@@ -125,12 +120,51 @@ Wczytane trasy są na liście w *Ustawienia → Trasa*: wybór („Jedź tą tra
 
 Wysokości pobrane z mapy terenu: model Copernicus DEM GLO-90 (program Copernicus UE) udostępniany przez [Open-Meteo.com](https://open-meteo.com/) na licencji CC BY 4.0.
 
+## Treningi mocy (ERG)
+
+Domyślnie aplikacja jedzie trasę IRONMAN Hamburg. Zamiast niej możesz wybrać trening mocy: *☰ → Trening mocy – zamiast trasy → Wybierz* (albo dotknij nazwy trasy na górnym pasku). Powrót do trasy: „Jedź tą trasą” przy trasie. Wybór zmienisz, gdy nie trwa jazda. Wybrany trening obowiązuje do zamknięcia aplikacji – po ponownym otwarciu znów jest trasa (niedokończony trening można wznowić jak jazdę).
+
+- **Trenażer sam trzyma zadaną moc** (tryb ERG): nie zmieniasz biegów, tylko kręcisz z kadencją z opisu odcinka. Przy odcinkach z kadencją (np. siłowych 55–65 obr./min) zakres widać przy kadencji, a wartość spoza niego świeci na żółto.
+- **Moce liczone od FTP** (*☰ → FTP – moc progowa*). Nie znasz FTP – zrób **Test FTP – rampa**: co minutę +6% FTP aż do odmowy, FTP = 75% najlepszej minuty, zapis jednym przyciskiem w podsumowaniu. Domyślnie 200 W.
+- **Przyciski −/+ (i manetki) zmieniają intensywność o 2%** (50–130%) zamiast biegów – np. gdy interwał jest za ciężki. W teście FTP nie działają.
+- **Na ekranie:** cel w W (kolor strefy), moc 3 s i średnia odcinka, nazwa odcinka i czas do jego końca (10 s przed mocnym odcinkiem zapowiedź), intensywność i FTP, czas do końca treningu, TSS, wykres najbliższych 11 minut i całego treningu.
+- **Bezpiecznie:** po starcie i pauzie moc rośnie łagodnie przez 6 s. Gdy kadencja spadnie poniżej 40 na 3 s (zmęczenie, postój), aplikacja zmniejsza opór o połowę, aż znów rozkręcisz nogi. Na pauzie trenażer przechodzi na płaską jazdę.
+- **Sprawdzenie, czy trenażer trzyma moc:** na początku treningu aplikacja porównuje moc z celem. Działa – w ustawieniach „działa”. Nie trzyma – przechodzi na ERG przez FTMS, a gdy i to nie działa – na tryb ręczny (cel na ekranie, moc dobierasz biegami). Sposób możesz też wybrać sam: *☰ → Sterowanie mocą*.
+- **Podsumowanie** po treningu: czas, moc, NP, IF, TSS, tętno, kadencja, praca i tabela interwałów (cel i wykonanie, tętno, kadencja).
+- Zegarek Garmin nagrywa trening jak zwykle (moc, kadencja, tętno z trenażera i pulsometru). Dystans w treningu mocy jest wirtualny (płaska droga).
+
+**Treningi** (w nawiasie długość i TSS przy pełnym wykonaniu):
+
+- *Wydolność:*
+  - Baza tlenowa Z2 – 60 min (TSS 43),
+  - Długa jazda Z2 – 2 h z wstawkami tempa i przypomnieniem o jedzeniu (TSS 92),
+  - Tempo IRONMAN 3×20 min na 78% FTP (1:33 h, TSS 82),
+  - Symulacja IRONMAN – 3 h, 72 → 78% FTP, jedzenie co 20 min (TSS 158),
+  - Sweet spot 2×20 min (1:05 h, TSS 72),
+  - Sweet spot 3×15 min (1:10 h, TSS 79).
+- *Prędkość:*
+  - Próg 4×10 min (1:15 h, TSS 93),
+  - Over-under 3×9 min (1 h, TSS 72),
+  - VO2max 5×4 min (59 min, TSS 80),
+  - VO2max 30/30 – 3 serie (57 min, TSS 62),
+  - Szybkie nogi – kadencja 105–115 (53 min, TSS 33).
+- *Siła:*
+  - Tempo 3×15 min na 60 obr./min (1:10 h, TSS 64),
+  - Podjazdy 5×6 min na 55 obr./min (1:06 h, TSS 63),
+  - Siła maksymalna 8×1 min (52 min, TSS 51),
+  - Siła i rytm 4×(5+5 min) – ta sama moc na niskiej i wysokiej kadencji (1:06 h, TSS 66).
+- *Test i regeneracja:*
+  - Test FTP – rampa (~22 min),
+  - Regeneracja 40 min (TSS 17),
+  - Aktywacja przed startem – 35 min (TSS 28).
+
 ## Ustawienia
 
 - **Masa ciała i roweru z wyposażeniem** (rower, bidony, kask, buty; domyślnie 11 kg): wpływają na prędkość, rozpędzanie i opór na podjazdach.
 - **Pozycja**: czasowa (CdA 0,25), szosowa w dolnym chwycie (0,30) albo na klamkach (0,36).
 - **Realizm podjazdów**: 100% = jak w rzeczywistości. Zmniejsz, jeśli podjazdy są wyraźnie za ciężkie.
 - **Zmiana biegów**: „W trenażerze” (domyślnie, działa od razu) albo „Przez nachylenie FTMS” (awaryjnie).
+- **FTP** i **Sterowanie mocą** (treningi mocy): opis wyżej.
 - **Tryb demo**: symulowany trenażer i pulsometr, żeby obejrzeć aplikację bez sprzętu. Strzałki ↑/↓ zmieniają moc wirtualnego zawodnika.
 - **Diagnostyka**: dziennik połączeń. Przy problemie użyj „Kopiuj dziennik” i wklej go Claude'owi.
 
@@ -160,9 +194,10 @@ npm run build:route  # przebudowa profilu z oficjalnego GPX (tools/source/, poza
     - `routeImport.js`: rozpoznanie trasy, wysokości z Open-Meteo, budowa profilu,
     - `routeMath.js`: geometria, pętle, czyszczenie wysokości, zakręty, podjazdy,
     - `garminSpeed.js`: ta sama prędkość w zegarku co w aplikacji – przeliczenie przełożenia bez zmiany oporu,
-    - `bridgeTest.js`: test KICKR Bridge – nagranie wiadomości trenażera i szukanie w nich przycisków manetek,
+    - `workouts.js`: treningi mocy (definicje, nazwy odcinków, IF/TSS, przebieg, test FTP),
+    - `erg.js`: tryb ERG – łagodny start, ochrona przed „spiralą”, sprawdzenie, czy trenażer trzyma moc,
   - `js/routeLibrary.js`: lista tras (wbudowany Hamburg + trasy z plików w localStorage),
-  - `js/ui/`: wykresy profilu i formatowanie,
+  - `js/ui/`: wykresy profilu i treningu, formatowanie,
   - `route/hamburg.json`: profil wysokości jednej pętli (co 25 m) i liczba pętli.
 - `tools/`: budowanie profilu trasy i lokalny serwer. Oficjalny plik GPX leży w `tools/source/`, poza repozytorium.
 - `test/`: testy jednostkowe.
@@ -171,7 +206,8 @@ npm run build:route  # przebudowa profilu z oficjalnego GPX (tools/source/, poza
 
 - uzgodnienie „RideOn”,
 - przełożenie ×10000 i masy (PhysicalParam),
-- nachylenie ×100, Cw ×10000 i Crr ×100000 (SimulationParam).
+- nachylenie ×100, Cw ×10000 i Crr ×100000 (SimulationParam),
+- stała moc w watach (PowerTarget, pole 3) – tryb ERG w treningach mocy; zapasowo „Set Target Power” (0x05) z FTMS.
 
 Opór przelicza trenażer, więc zmiana biegu działa od razu. Testy sprawdzają polecenia bajt po bajcie z zapisem tego, co wysyła Zwift.
 

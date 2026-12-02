@@ -93,7 +93,8 @@ export class ZwiftClick extends BleDevice {
     this.noRenew = false; // odnowienie raz się nie udało – w tej jeździe już nie rozłączamy
     this.rx = null;
     this.kaCount = 0;
-    this.btn = { up: { pressed: false, repeatAt: 0 }, down: { pressed: false, repeatAt: 0 } };
+    this.kaFails = 0; // kolejne nieudane podtrzymania
+    this.btn ={ up: { pressed: false, repeatAt: 0 }, down: { pressed: false, repeatAt: 0 } };
     this.seenUnknown = new Set();
     this.timer = setInterval(() => this.tick(), 1000);
     this.timer?.unref?.(); // w Node (testy) nie blokuj zakończenia procesu
@@ -147,6 +148,7 @@ export class ZwiftClick extends BleDevice {
     await writeWithoutResponse(this.rx, RIDE_ON);
     this.connectedAt = this.lastActivity = this.now();
     this.kaCount = 0;
+    this.kaFails = 0;
   }
 
   afterConnect() {
@@ -288,9 +290,16 @@ export class ZwiftClick extends BleDevice {
     }
   }
 
+  /** Podtrzymanie co 3 s. Gdy kilka razy z rzędu nie dochodzi – wpis w dzienniku (manetki nie rozłączamy). */
   keepAlive() {
     if (!this.rx) return;
-    writeWithoutResponse(this.rx, RIDE_ON).catch(() => { /* chwilowy błąd – następna próba za 3 s */ });
+    writeWithoutResponse(this.rx, RIDE_ON).then(() => {
+      if (this.kaFails >= 3) log(`${this.displayName}: podtrzymanie znowu dochodzi`);
+      this.kaFails = 0;
+    }).catch((e) => {
+      this.kaFails = (this.kaFails || 0) + 1;
+      if (this.kaFails === 3) log(`${this.displayName}: podtrzymanie nie dochodzi (${e?.message || e}) – manetka może nie odpowiadać`);
+    });
   }
 
   beginRenew() {

@@ -69,7 +69,8 @@ button { font: inherit; color: inherit; }
 .dots { display: inline-flex; gap: 3px; }
 .chip .dot[data-state="on"] { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 .chip .dot[data-state="connecting"] { background: var(--warn); animation: pulse 1s infinite; }
-.lap { font-size: 13px; color: var(--muted); white-space: nowrap; flex: none; }
+.lap { font-size: 13px; color: var(--muted); white-space: nowrap; flex: none; background: none; border: 0; padding: 4px 2px; cursor: pointer; text-align: right; }
+.lap:active { color: var(--text); }
 /* Nazwa trasy (trasa bez pętli) ustępuje miejsca przyciskom urządzeń. */
 .lap.name { flex: 0 1000 auto; min-width: 0; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
 .icon { background: none; border: 0; font-size: 20px; padding: 4px 8px; cursor: pointer; color: var(--text); }
@@ -153,8 +154,6 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .sheet input[type="text"] { flex: 1; min-width: 0; max-width: 70%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit; }
 .sheet button:disabled { opacity: 0.45; cursor: default; }
 .hint { color: var(--muted); font-size: 13px; line-height: 1.4; margin: 6px 0; }
-.bridge-step { font-size: 18px; line-height: 1.35; background: #12263d; color: #cfe3ff; border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
-.bridge-step small { color: var(--muted); margin-left: 6px; font-size: 14px; }
 .hint.warn { color: var(--warn); }
 .hint[hidden] { display: none; }
 
@@ -176,6 +175,25 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .sheet .stepper button { background: none; border: 0; padding: 4px 11px; font-size: 17px; line-height: 1; }
 .stepper span, .stepper b { min-width: 54px; text-align: center; font-size: 13px; white-space: nowrap; }
 .stepper b { font-size: 16px; min-width: 32px; }
+
+/* Treningi mocy */
+.cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
+.sheet .cats button { padding: 5px 11px; font-size: 13px; border-radius: 999px; }
+.sheet .cats button.on { background: var(--accent); border-color: var(--accent); color: #062312; font-weight: 700; }
+.wcat { font-size: 14px; font-weight: 700; margin: 10px 2px 0; }
+.wcat small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+.rc.wc { align-items: flex-start; }
+.wspark { flex: none; width: 72px; height: 36px; margin-top: 2px; background: var(--bg); border-radius: 6px; }
+.wc-desc { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.35; }
+#v-cad.off { color: var(--warn); }
+
+/* Pauza */
+.pause h2 { text-align: center; margin-bottom: 2px; }
+.pause-text { text-align: center; color: var(--muted); margin: 4px 0 14px; font-size: 15px; line-height: 1.45; }
+.pause-text b { color: var(--text); }
+.pause-btns { display: grid; gap: 12px; }
+.sheet .pause-btns button { padding: 16px 12px; font-size: 20px; font-weight: 700; border-radius: 14px; }
+.sheet .pause-btns button.stop { background: #3a1f22; border-color: #6b2c33; color: #ffd3d6; font-size: 17px; }
 
 /* Okno nowej trasy */
 .r-pics { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; margin: 10px 0 4px; }
@@ -201,6 +219,10 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .sum table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .sum td, .sum th { padding: 4px; text-align: right; }
 .sum td:first-child, .sum th:first-child { text-align: left; }
+.sum table.w { font-size: 13px; }
+.sum table.w td, .sum table.w th { padding: 4px 3px; }
+.sum .res b { font-size: 30px; color: var(--accent); }
+.sheet .sum .res button { display: block; width: 100%; margin-top: 8px; }
 
 .toast {
   position: fixed; left: 50%; bottom: calc(96px + var(--safe-b)); transform: translateX(-50%);

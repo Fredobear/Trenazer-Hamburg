@@ -84,7 +84,7 @@ export class BleDevice extends EventTarget {
       this.failures = (this.failures || 0) + 1;
       // Planowe odnowienie (np. restart manetki): urządzenie wraca po chwili – próbuj szybciej i bez wpisów w dzienniku.
       const quiet = this.silentReconnect && this.failures < 4;
-      if (!quiet) log(`${this.label}: błąd połączenia – ${e?.message || e}`);
+      if (!quiet) log(`${this.label}: błąd połączenia – ${e?.message || e}${e?.name && e.name !== 'Error' ? ` (${e.name})` : ''}`);
       try { this.device.gatt.disconnect(); } catch { /* ignoruj */ }
       this.setState('off');
       this.scheduleReconnect(quiet ? 500 * this.failures : undefined);
@@ -95,6 +95,7 @@ export class BleDevice extends EventTarget {
   onLost() { /* opcjonalnie w klasach pochodnych */ }
 
   handleDisconnect() {
+    this.lastDiscAt = Date.now();
     this.clearListeners();
     this.onLost();
     this.setState('off');
@@ -119,6 +120,20 @@ export class BleDevice extends EventTarget {
       this.reconnectTimer = null;
       this.connect();
     }, d);
+  }
+
+  /**
+   * Połączenie „wisi” (np. zapisy nie przechodzą), a przeglądarka nie zgłosiła rozłączenia: rozłącz i połącz
+   * od nowa, jak po zwykłej przerwie. Gdy przeglądarka nie zgłosi rozłączenia w 1,5 s – obsłuż je samemu.
+   */
+  recover(reason) {
+    if (this.state !== 'on' || this.userDisconnect || !this.device) return;
+    log(`${this.label}: ${reason} – łączę ponownie`);
+    const at = Date.now();
+    try { this.device.gatt.disconnect(); } catch { /* ignoruj */ }
+    setTimeout(() => {
+      if (this.state === 'on' && !this.userDisconnect && (this.lastDiscAt || 0) < at) this.handleDisconnect();
+    }, 1500);
   }
 
   disconnect() {
