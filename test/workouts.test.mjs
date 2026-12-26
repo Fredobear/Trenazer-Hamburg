@@ -12,9 +12,14 @@ import { fmtClock, fmtDur } from '../docs/js/ui/format.js';
 
 const arr = (u) => Array.from(u);
 
-test('Treningi mocy: kilkanaście treningów w czterech kategoriach, poprawne plany', () => {
+test('Treningi mocy: 60 treningów w sześciu kategoriach, poprawne plany', () => {
   const all = listWorkouts();
-  assert.ok(all.length >= 15, `${all.length}`);
+  assert.equal(all.length, 60);
+  assert.equal(CATEGORIES.length, 6);
+  // Dla każdego coś: krótkie (do 40 min) i długie (od 2 h), poziomy 1–5.
+  assert.ok(all.filter((w) => w.total <= 2400).length >= 6);
+  assert.ok(all.filter((w) => w.total >= 7200).length >= 4);
+  assert.deepEqual([...new Set(all.map((w) => w.lvl))].sort(), [1, 2, 3, 4, 5]);
   assert.equal(new Set(all.map((w) => w.id)).size, all.length);
   for (const c of CATEGORIES) assert.ok(all.filter((w) => w.cat === c.id).length >= 3, c.id);
   for (const w of all) {
@@ -29,7 +34,7 @@ test('Treningi mocy: kilkanaście treningów w czterech kategoriach, poprawne pl
     }
     assert.equal(w.total, t);
     assert.ok(w.tss > 10 && w.tss < 260, `${w.id} TSS ${w.tss}`);
-    assert.ok(w.if > 0.5 && w.if < 1.05, `${w.id} IF ${w.if}`);
+    assert.ok(w.if > 0.45 && w.if < 1.05, `${w.id} IF ${w.if}`);
     assert.equal(w.steps[0].kind, 'wu', `${w.id} zaczyna się rozgrzewką`);
     assert.equal(w.steps.at(-1).kind, 'cd', `${w.id} kończy się schłodzeniem`);
     assert.ok(!(w.steps.at(-2).kind === 'rest' && !w.steps.at(-2).g), `${w.id}: przerwa tuż przed schłodzeniem`);
@@ -54,6 +59,7 @@ test('Treningi mocy: długości i nazwy odcinków', () => {
   assert.equal(vo.steps.find((s) => s.kind === 'rest' && s.g != null).name, 'Seria 1/3 · przerwa');
   assert.equal(getWorkout('ou-3x9').steps.find((s) => s.kind === 'work').name, 'Seria 1/3 · 1/6 · pod progiem');
   assert.equal(getWorkout('im-sim').steps.filter((s) => s.kind === 'work').map((s) => s.name).join(', '), 'Blok 1/3, Blok 2/3, Blok 3/3');
+  assert.equal(getWorkout('cad-bursts').steps.find((s) => s.kind === 'work').name, '1/10 · szybko'); // jedna seria – bez numeru serii
   assert.equal(getWorkout('nie-ma'), null);
   // Test do odmowy: czas i TSS dla typowego przebiegu (do ~120% FTP), nie całej rampy.
   const ramp = getWorkout('ramp');
@@ -69,7 +75,7 @@ test('Plan: cel w czasie (rampa liniowa), strefy, IF i TSS', () => {
   assert.equal(fracAt(p, 600), 0.68);
   assert.equal(stepIndexAt(p, 1e9), p.steps.length - 1);
   assert.deepEqual([0.5, 0.68, 0.9, 1.0, 1.15, 1.3].map(zoneIndex), [0, 1, 2, 3, 4, 5]);
-  assert.equal(zoneColor(0.68), '#4da3ff');
+  assert.equal(zoneColor(0.68), '#4a9ce6');
   const flat = buildWorkout({ id: 'x', name: 'x', desc: 'x', steps: [{ dur: 3600, from: 0.75, to: 0.75, kind: 'steady' }] });
   assert.ok(Math.abs(flat.if - 0.75) < 1e-9);
   assert.ok(Math.abs(flat.tss - 56.25) < 1e-6);
@@ -273,7 +279,10 @@ test('Demo: w trybie ERG moc = zadana, kadencja dąży do zalecanej', () => {
 test('Miniatura treningu i formatowanie czasu', () => {
   const svg = workoutSpark(getWorkout('vo2-5x4'));
   assert.match(svg, /^<svg class="wspark"/);
-  assert.equal((svg.match(/<rect /g) || []).length, 48);
+  // Sąsiednie kolumny o tej samej mocy są jednym prostokątem; razem pokrywają całą szerokość.
+  const widths = [...svg.matchAll(/width="([\d.]+)" height/g)].map((m) => Number(m[1]) - 0.2);
+  assert.ok(widths.length >= 10 && widths.length <= 46, `${widths.length}`);
+  assert.ok(Math.abs(widths.reduce((x, y) => x + y, 0) - 92) < 0.5);
   assert.equal(fmtClock(75), '1:15');
   assert.equal(fmtClock(3725), '1:02:05');
   assert.equal(fmtDur(45 * 60), '45 min');

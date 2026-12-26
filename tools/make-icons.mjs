@@ -7,13 +7,13 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'icons');
-const BG = [11, 15, 20];
-const GREEN = [60, 207, 115];
-const YELLOW = [242, 201, 76];
-const ORANGE = [242, 153, 74];
-const BLUE = [77, 163, 255];
-const WHITE = [255, 255, 255];
-const LINE = [38, 49, 64];
+const BG = [13, 36, 48];
+const GREEN = [127, 214, 189];
+const YELLOW = [220, 188, 76];
+const ORANGE = [224, 114, 44];
+const BLUE = [74, 156, 230];
+const WHITE = [255, 240, 214];
+const LINE = [38, 74, 90];
 
 // Profil (x, y w zakresie 0..1, y w dół): płasko, podjazd, zjazd, płasko – jak pętla w Hamburgu.
 const PROFILE = [[0.10, 0.62], [0.26, 0.60], [0.36, 0.52], [0.47, 0.33], [0.53, 0.30], [0.58, 0.36], [0.68, 0.55], [0.80, 0.57], [0.90, 0.55]];

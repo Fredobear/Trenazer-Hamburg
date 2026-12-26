@@ -1,6 +1,6 @@
 // Dowolna trasa pod jazdę na trenażerze: porządkowanie śladu, rozpoznanie pętli i rodzaju trasy,
 // wysokości (z pliku albo z mapy terenu), wygładzenie profilu, zakręty i podjazdy.
-import { haversine, cumulative, resampleTrack, splitLaps, cleanElevation, closeLoop, profileStats, detectCorners, findClimbs } from './routeMath.js';
+import { haversine, cumulative, resampleTrack, splitLaps, cleanElevation, closeLoop, profileStats, detectCorners, findClimbs, trackShape } from './routeMath.js';
 
 export const MAX_LAPS = 10;
 export const ELEVATION_API = 'https://api.open-meteo.com/v1/elevation';
@@ -192,6 +192,7 @@ export function buildRouteData(analysis, { name = analysis.name, laps = analysis
     ele,
     slow: detectCorners(analysis.lapPoints),
     climbs: findClimbs(ele, st),
+    shape: trackShape(analysis.lapPoints),
     stats: profileStats(ele, st),
     source: { format: analysis.format, ele: eleSamples?.length ? 'dem' : 'file', added: new Date().toISOString() },
   };

@@ -3,13 +3,14 @@
 //  1) wczytuje ślad, wykrywa powtarzające się pętle (zostawia jedną + liczbę pętli),
 //  2) próbkuje co ~25 m, wysokości z pliku GPX i/lub z modelu terenu EU-DEM 25 m (OpenTopoData),
 //  3) czyści i wygładza profil, wykrywa ostre zakręty i nawroty (miejsca hamowania),
-//  4) zapisuje docs/route/hamburg.json (sam profil wysokości – bez współrzędnych).
+//  4) zapisuje docs/route/hamburg.json: profil wysokości i uproszczony kształt pętli do mapy
+//     (punkt co ~75 m; sam plik GPX organizatora zostaje poza repozytorium).
 // Użycie: node tools/build-route.mjs tools/source/IMHH26_Bike_v0.2_2Runden.gpx [--ele=avg|dem|gpx]
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { parseGpx, cumulative, splitLaps, detectCorners, resampleTrack, cleanElevation, profileStats } from '../docs/js/sim/routeMath.js';
+import { parseGpx, cumulative, splitLaps, detectCorners, resampleTrack, cleanElevation, profileStats, trackShape } from '../docs/js/sim/routeMath.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const UA = 'trenazer-route-builder/1.0';
@@ -83,6 +84,7 @@ async function main() {
     ele,
     slow: turns,
     stats,
+    shape: trackShape(lap),
   };
   const outDir = path.join(ROOT, 'docs', 'route');
   await fs.mkdir(outDir, { recursive: true });

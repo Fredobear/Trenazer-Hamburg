@@ -1,22 +1,18 @@
 // Treningi mocy pod IRONMAN – trenażer sam trzyma zadaną moc (tryb ERG), zawodnik tylko kręci.
-// Moc zapisana jako ułamek FTP. Tu: definicje treningów, budowa planu (czasy i nazwy odcinków),
-// statystyki planu (IF, TSS) i przebieg treningu (postęp, średnie na odcinkach, wynik testu FTP).
+// Tu: budowa planu z definicji (workoutDefs.js) – czasy i nazwy odcinków, IF i TSS – oraz przebieg treningu:
+// postęp, intensywność, średnie na odcinkach, wynik testu FTP.
+import { DEFS } from './workoutDefs.js';
 
-export const CATEGORIES = [
-  { id: 'wydolnosc', name: 'Wydolność', hint: 'baza tlenowa i tempo startowe IRONMAN' },
-  { id: 'predkosc', name: 'Prędkość', hint: 'próg i VO2max – szybciej przy tym samym wysiłku' },
-  { id: 'sila', name: 'Siła', hint: 'niska kadencja – mocniejsze nogi pod wiatr i na podjazdy' },
-  { id: 'test', name: 'Test i regeneracja', hint: 'FTP, luźne kręcenie, aktywacja przed startem' },
-];
+export { CATEGORIES } from './workoutDefs.js';
 
-/** Strefy mocy (Coggan): górna granica jako ułamek FTP. */
+/** Strefy mocy (Coggan): górna granica jako ułamek FTP. Kolory rozróżnialne także przy daltonizmie. */
 export const ZONES = [
-  { max: 0.55, name: 'Z1 regeneracja', color: '#8b96a5' },
-  { max: 0.75, name: 'Z2 wytrzymałość', color: '#4da3ff' },
-  { max: 0.9, name: 'Z3 tempo', color: '#3ccf73' },
-  { max: 1.05, name: 'Z4 próg', color: '#f2c94c' },
-  { max: 1.2, name: 'Z5 VO2max', color: '#f2994a' },
-  { max: Infinity, name: 'Z6 beztlenowa', color: '#eb5757' },
+  { max: 0.55, name: 'Z1 regeneracja', color: '#5b6f7b' },
+  { max: 0.75, name: 'Z2 wytrzymałość', color: '#4a9ce6' },
+  { max: 0.9, name: 'Z3 tempo', color: '#2fa57c' },
+  { max: 1.05, name: 'Z4 próg', color: '#dcbc4c' },
+  { max: 1.2, name: 'Z5 VO2max', color: '#e0722c' },
+  { max: Infinity, name: 'Z6 beztlenowa', color: '#c4365f' },
 ];
 
 export function zoneIndex(f) {
@@ -24,205 +20,6 @@ export function zoneIndex(f) {
   return ZONES.length - 1;
 }
 export const zoneColor = (f) => ZONES[zoneIndex(f)].color;
-
-// ---------- Zapis treningów ----------
-// S – równa moc, R – moc narastająca/malejąca (minuty, ułamek FTP). kind: wu rozgrzewka, work interwał,
-// rest przerwa, steady jazda równa, ramp stopień testu, cd schłodzenie. cad – zalecana kadencja [od, do].
-const S = (min, p, o = {}) => ({ dur: Math.round(min * 60), from: p, to: p, ...o });
-const R = (min, from, to, o = {}) => ({ dur: Math.round(min * 60), from, to, ...o });
-
-/** n powtórzeń; make – kroki albo (k) => kroki; g – seria (krótkie odcinki liczone razem); dropLast – bez ostatniej przerwy. */
-function rep(n, make, { g = null, dropLast = false } = {}) {
-  const out = [];
-  for (let k = 0; k < n; k++) {
-    for (const s of typeof make === 'function' ? make(k) : make) out.push(g != null && s.g == null ? { ...s, g } : { ...s });
-  }
-  if (dropLast && out.at(-1)?.kind === 'rest') out.pop();
-  return out;
-}
-
-const FUEL = 'Zjedz i napij się (60–90 g węglowodanów na godzinę)';
-const WU = (min = 10, to = 0.65) => R(min, 0.45, to, { kind: 'wu' });
-const CD = (min = 8) => R(min, 0.6, 0.45, { kind: 'cd' });
-/** Rozgrzewka przed mocnymi interwałami (15 min): narastająco i dwa krótkie przyspieszenia. */
-const WU_HARD = () => [
-  R(8, 0.45, 0.7, { kind: 'wu' }),
-  S(1, 1.0, { kind: 'wu', label: 'Przyspieszenie' }), S(2, 0.55, { kind: 'wu' }),
-  S(1, 1.0, { kind: 'wu', label: 'Przyspieszenie' }), S(3, 0.55, { kind: 'wu' }),
-];
-
-const DEFS = [
-  // ---------- Wydolność ----------
-  {
-    id: 'z2-60', cat: 'wydolnosc', name: 'Baza tlenowa Z2 – 60 min',
-    desc: 'Spokojna jazda w 2. strefie – fundament wytrzymałości na 180 km. Oddychasz swobodnie i możesz rozmawiać. Najczęstszy trening w planie IRONMAN.',
-    steps: [WU(), S(45, 0.68, { kind: 'steady', label: 'Strefa 2', cad: [85, 95], text: 'Równo i spokojnie – możesz rozmawiać' }), R(5, 0.6, 0.45, { kind: 'cd' })],
-  },
-  {
-    id: 'z2-120', cat: 'wydolnosc', name: 'Długa jazda Z2 – 2 h',
-    desc: 'Dwie godziny w 2. strefie z krótkimi wstawkami tempa startowego. Uczy oszczędzać glikogen i jeść na rowerze – co 25 minut przypomnienie o jedzeniu i piciu.',
-    steps: [
-      WU(),
-      ...rep(4, [
-        S(20, 0.68, { kind: 'steady', label: 'Strefa 2', cad: [85, 95], text: FUEL }),
-        S(5, 0.76, { kind: 'steady', label: 'Tempo IRONMAN', text: 'W lemondce, w tempie startowym' }),
-      ]),
-      CD(10),
-    ],
-  },
-  {
-    id: 'im-3x20', cat: 'wydolnosc', name: 'Tempo IRONMAN 3×20 min',
-    desc: 'Trzy długie odcinki z mocą, jaką pojedziesz w Hamburgu (75–80% FTP). Oswajasz tempo startowe, pozycję w lemondce i jedzenie w trakcie wysiłku.',
-    steps: [
-      WU(), S(5, 0.7, { kind: 'wu' }),
-      ...rep(3, [S(20, 0.78, { kind: 'work', label: 'Tempo IRONMAN', cad: [85, 95], text: 'Tempo startowe – w lemondce, równo' }), S(5, 0.55, { kind: 'rest' })], { dropLast: true }),
-      CD(),
-    ],
-  },
-  {
-    id: 'im-sim', cat: 'wydolnosc', name: 'Symulacja IRONMAN – 3 h',
-    desc: 'Generalna próba przed startem: 3 godziny narastająco od 72 do 78% FTP. Ćwicz jedzenie (przypomnienie co 20 minut), picie i pozycję dokładnie tak jak na zawodach.',
-    steps: [
-      R(15, 0.45, 0.68, { kind: 'wu' }),
-      S(60, 0.72, { kind: 'work', label: 'Blok', remind: { every: 1200, text: FUEL } }),
-      S(5, 0.6, { kind: 'rest' }),
-      S(60, 0.75, { kind: 'work', label: 'Blok', remind: { every: 1200, text: FUEL } }),
-      S(5, 0.6, { kind: 'rest' }),
-      S(30, 0.78, { kind: 'work', label: 'Blok', text: 'Końcówka jak na zawodach – nie odpuszczaj', remind: { every: 1200, text: FUEL } }),
-      R(5, 0.6, 0.45, { kind: 'cd' }),
-    ],
-  },
-  {
-    id: 'ss-2x20', cat: 'wydolnosc', name: 'Sweet spot 2×20 min',
-    desc: 'Najwięcej efektu przy umiarkowanym zmęczeniu: 88–92% FTP. Podnosi próg i wytrzymałość, więc tempo IRONMAN staje się wyraźnie łatwiejsze.',
-    steps: [WU(10, 0.75), ...rep(2, [S(20, 0.9, { kind: 'work', label: 'Sweet spot', cad: [85, 95] }), S(5, 0.55, { kind: 'rest' })], { dropLast: true }), CD(10)],
-  },
-  {
-    id: 'ss-3x15', cat: 'wydolnosc', name: 'Sweet spot 3×15 min',
-    desc: 'Krótsze odcinki sweet spot (90% FTP) – łatwiej utrzymać równą moc i pozycję. Dobry trening na środek tygodnia.',
-    steps: [WU(10, 0.75), ...rep(3, [S(15, 0.9, { kind: 'work', label: 'Sweet spot', cad: [85, 95] }), S(5, 0.55, { kind: 'rest' })], { dropLast: true }), CD(5)],
-  },
-  // ---------- Prędkość ----------
-  {
-    id: 'ftp-4x10', cat: 'predkosc', name: 'Próg 4×10 min',
-    desc: 'Interwały na progu (95–100% FTP). Podnoszą moc, którą utrzymasz przez godzinę – na zawodach ta sama prędkość kosztuje wtedy mniej sił.',
-    steps: [...WU_HARD(), ...rep(4, [S(10, 0.98, { kind: 'work', label: 'Próg', cad: [85, 95] }), S(4, 0.55, { kind: 'rest' })], { dropLast: true }), CD()],
-  },
-  {
-    id: 'ou-3x9', cat: 'predkosc', name: 'Over-under 3×9 min',
-    desc: 'Zmiany tempa wokół progu: 2 minuty na 95% i 1 minuta na 108% FTP. Uczą „odpoczywać” w biegu – na podjazdach, pod wiatr i przy wyprzedzaniu.',
-    steps: [
-      ...WU_HARD(),
-      ...rep(3, (k) => [
-        ...rep(3, [S(2, 0.95, { kind: 'work', label: 'pod progiem' }), S(1, 1.08, { kind: 'work', label: 'nad progiem' })], { g: `s${k}` }),
-        S(5, 0.55, { kind: 'rest' }),
-      ], { dropLast: true }),
-      CD(),
-    ],
-  },
-  {
-    id: 'vo2-5x4', cat: 'predkosc', name: 'VO2max 5×4 min',
-    desc: 'Pułap tlenowy: 4 minuty bardzo mocno (115% FTP), 4 minuty luźno. Podnosi „sufit” wydolności, więc rośnie też próg i prędkość przelotowa.',
-    steps: [...WU_HARD(), ...rep(5, [S(4, 1.15, { kind: 'work', label: 'VO2max', cad: [90, 105] }), S(4, 0.5, { kind: 'rest' })], { dropLast: true }), CD()],
-  },
-  {
-    id: 'vo2-3030', cat: 'predkosc', name: 'VO2max 30/30 – 3 serie',
-    desc: 'Krótkie odcinki: 30 sekund mocno (125% FTP), 30 sekund luźno, 8 razy w serii. Dużo czasu przy VO2max, a mniej zmęczenia niż przy długich interwałach.',
-    steps: [
-      ...WU_HARD(),
-      ...rep(3, (k) => [
-        ...rep(8, [S(0.5, 1.25, { kind: 'work', cad: [95, 110] }), S(0.5, 0.5, { kind: 'rest' })], { g: `s${k}` }),
-        S(5, 0.5, { kind: 'rest' }),
-      ], { dropLast: true }),
-      CD(),
-    ],
-  },
-  {
-    id: 'cad-spin', cat: 'predkosc', name: 'Szybkie nogi – kadencja',
-    desc: 'Minuta na wysokiej kadencji (105–115 obr./min), minuta spokojnie – 5 razy w serii. Płynny, ekonomiczny obrót korbą to mniej siły na każdy obrót i świeższe nogi na maraton.',
-    steps: [
-      WU(),
-      ...rep(3, (k) => [
-        ...rep(5, [S(1, 0.7, { kind: 'work', label: 'szybko', cad: [105, 115] }), S(1, 0.6, { kind: 'rest', cad: [85, 90] })], { g: `s${k}` }),
-        S(3, 0.55, { kind: 'rest' }),
-      ], { dropLast: true }),
-      CD(7),
-    ],
-  },
-  // ---------- Siła ----------
-  {
-    id: 'str-3x15', cat: 'sila', name: 'Siła: tempo 3×15 min na 60 obr./min',
-    desc: 'Klasyka siły w triathlonie: tempo (80% FTP) na niskiej kadencji. Mocniejsze nogi na długie płaskie odcinki i jazdę pod wiatr – bez ciężarów na siłowni.',
-    steps: [
-      WU(10, 0.7),
-      ...rep(3, [
-        S(15, 0.8, { kind: 'work', label: 'Niska kadencja', cad: [55, 65], text: 'Siła z nóg, spokojny tułów, siedź w siodle' }),
-        S(5, 0.55, { kind: 'rest', cad: [90, 100], text: 'Luźno i szybko' }),
-      ], { dropLast: true }),
-      CD(5),
-    ],
-  },
-  {
-    id: 'str-5x6', cat: 'sila', name: 'Siła: podjazdy 5×6 min na 55 obr./min',
-    desc: 'Jak długi podjazd na ciężkim biegu: 88% FTP przy 50–60 obr./min. Buduje siłę na pedale i odporność mięśni na zmęczenie.',
-    steps: [
-      WU(10, 0.7), S(2, 0.75, { kind: 'wu' }),
-      ...rep(5, [
-        S(6, 0.88, { kind: 'work', label: 'Podjazd', cad: [50, 60], text: 'Jak długi podjazd – siedź w siodle, pchaj całą stopą' }),
-        S(4, 0.55, { kind: 'rest', cad: [90, 100] }),
-      ], { dropLast: true }),
-      CD(),
-    ],
-  },
-  {
-    id: 'str-8x1', cat: 'sila', name: 'Siła maksymalna 8×1 min',
-    desc: 'Krótkie, ciężkie odcinki na niskiej kadencji (115% FTP przy 50–60 obr./min). Siła, która przydaje się przy ruszaniu, na podjazdach i hopkach.',
-    steps: [
-      ...WU_HARD(),
-      ...rep(8, [S(1, 1.15, { kind: 'work', label: 'Siła', cad: [50, 60], text: 'Mocno, niska kadencja' }), S(3, 0.55, { kind: 'rest', cad: [85, 95] })], { dropLast: true }),
-      CD(),
-    ],
-  },
-  {
-    id: 'str-contrast', cat: 'sila', name: 'Siła i rytm 4×(5+5 min)',
-    desc: 'Ta sama moc (85% FTP) raz na niskiej (55–65), raz na wysokiej kadencji (95–105). Uczysz się zmieniać rytm bez straty mocy – jak na podjazdach, pod wiatr i po nawrotach.',
-    steps: [
-      WU(10, 0.7),
-      ...rep(4, [
-        S(5, 0.85, { kind: 'work', label: 'Niska kadencja', cad: [55, 65] }),
-        S(5, 0.85, { kind: 'work', label: 'Wysoka kadencja', cad: [95, 105] }),
-        S(3, 0.55, { kind: 'rest' }),
-      ], { dropLast: true }),
-      CD(7),
-    ],
-  },
-  // ---------- Test i regeneracja ----------
-  {
-    id: 'ramp', cat: 'test', test: 'ramp', name: 'Test FTP – rampa',
-    desc: 'Co minutę moc rośnie o 6% FTP, aż nie utrzymasz kadencji. FTP = 75% najlepszej minuty – zapiszesz je jednym przyciskiem. Rób go wypoczęty: od FTP liczą się wszystkie treningi.',
-    steps: [
-      S(3, 0.4, { kind: 'wu' }),
-      S(2, 0.45, { kind: 'wu', text: 'Za chwilę test: kręć 85–95 obr./min aż do odmowy' }),
-      ...Array.from({ length: 28 }, (_, k) => S(1, Math.round((0.5 + 0.06 * k) * 100) / 100, { kind: 'ramp', cad: [85, 95] })),
-      S(5, 0.4, { kind: 'cd' }),
-    ],
-  },
-  {
-    id: 'rec-40', cat: 'test', name: 'Regeneracja 40 min',
-    desc: 'Luźne kręcenie (50% FTP, wysoka kadencja) po ciężkim dniu. Przyspiesza regenerację – bez ambicji!',
-    steps: [R(5, 0.4, 0.5, { kind: 'wu' }), S(30, 0.52, { kind: 'steady', label: 'Luźno', cad: [90, 100], text: 'Lekko, wysoka kadencja' }), R(5, 0.5, 0.4, { kind: 'cd' })],
-  },
-  {
-    id: 'opener', cat: 'test', name: 'Aktywacja przed startem – 35 min',
-    desc: 'Dzień lub dwa przed zawodami: krótko, z kilkoma przyspieszeniami. Nogi zostają świeże, a organizm „obudzony” na start.',
-    steps: [
-      WU(), S(5, 0.75, { kind: 'steady', label: 'Tempo IRONMAN' }),
-      ...rep(3, [S(1, 1.0, { kind: 'work', label: 'Próg' }), S(2, 0.55, { kind: 'rest' })]),
-      ...rep(3, [S(1 / 3, 1.3, { kind: 'work', label: 'Przyspieszenie', cad: [100, 110] }), S(5 / 3, 0.5, { kind: 'rest' })], { dropLast: true }),
-      R(20 / 3, 0.55, 0.45, { kind: 'cd' }),
-    ],
-  },
-];
 
 const KIND_NAME = { wu: 'Rozgrzewka', cd: 'Schłodzenie', rest: 'Przerwa', steady: 'Jazda równa', work: 'Interwał' };
 
@@ -265,10 +62,11 @@ export function buildWorkout(def) {
   for (const s of steps) {
     if (s.g != null) {
       const inSet = steps.filter((x) => x.g === s.g && x.kind === 'work');
-      s.set = `Seria ${groups.indexOf(s.g) + 1}/${groups.length}`;
+      s.set = groups.length > 1 ? `Seria ${groups.indexOf(s.g) + 1}/${groups.length}` : 'Seria';
+      const pre = groups.length > 1 ? `${s.set} · ` : '';
       s.name = s.kind === 'work'
-        ? `${s.set} · ${inSet.indexOf(s) + 1}/${inSet.length}${s.label ? ` · ${s.label}` : ''}`
-        : `${s.set} · przerwa`;
+        ? `${pre}${inSet.indexOf(s) + 1}/${inSet.length}${s.label ? ` · ${s.label}` : ''}`
+        : `${pre}przerwa`;
     } else if (s.kind === 'work') {
       const n = s.label || KIND_NAME.work;
       const k = (seen.get(n) || 0) + 1;
@@ -283,7 +81,7 @@ export function buildWorkout(def) {
   // Test do odmowy: statystyki dla typowego przebiegu (koniec rampy ok. 120% FTP).
   const st = planStats(def.test === 'ramp' ? steps.filter((s) => s.kind !== 'ramp' || s.from <= 1.2) : steps);
   return {
-    id: def.id, cat: def.cat, name: def.name, desc: def.desc, test: def.test || null,
+    id: def.id, cat: def.cat, lvl: def.lvl || 1, name: def.name, desc: def.desc, test: def.test || null,
     steps, total: t, typical: st.dur, if: st.np, tss: st.tss,
     max: Math.max(...steps.map((s) => Math.max(s.from, s.to))),
   };
@@ -330,7 +128,11 @@ export class WorkoutRun {
     this.plan = plan;
     this.t = 0; // czas treningu [s]
     this.intensity = 1;
-    this.stats = {}; // { [indeks odcinka]: { t, e, te, hr, hrT, cad, cadT } } – czas, energia, energia celu, tętno, kadencja
+    this.base = 1; // intensywność na starcie (dopasowana do formy)
+    this.user = 0; // suma zmian przyciskami −/+
+    this.coach = 0; // suma zmian automatycznych (tętno, kadencja)
+    this.relief = 0; // ile razy opór trzeba było zmniejszyć przez za niską kadencję
+    this.stats = {}; // { [indeks odcinka]: { t, e, te, ne, hr, hrT, cad, cadT } } – czas, energia, energia celu i planu, tętno, kadencja
     this.bins = []; // średnia moc w kolejnych sekundach (ostatnie 60)
     this.acc = { e: 0, t: 0 };
     this.best60 = 0;
@@ -356,6 +158,20 @@ export class WorkoutRun {
     return this.intensity;
   }
 
+  /** Intensywność na start treningu (np. 1,02 przy świeżych nogach). */
+  begin(x) {
+    this.base = this.setIntensity(x);
+    return this.base;
+  }
+
+  /** Zmiana w trakcie: who = 'user' (przyciski) albo 'coach' (automat). Zwraca true, gdy intensywność się zmieniła. */
+  adjust(delta, who = 'user') {
+    const before = this.intensity;
+    const d = Math.round((this.setIntensity(before + delta) - before) * 100) / 100;
+    this[who] = Math.round((this[who] + d) * 100) / 100;
+    return d !== 0;
+  }
+
   /** Średnia moc w bieżącym odcinku (albo null na jego początku). */
   stepAvg() {
     const st = this.stats[this.index];
@@ -369,10 +185,11 @@ export class WorkoutRun {
   update({ dt, power = 0, hr = 0, cadence = 0, targetW = 0 }) {
     const ev = { done: false, rampEnded: false };
     if (this.done || !(dt > 0)) { ev.done = this.done; return ev; }
-    const st = (this.stats[this.index] ||= { t: 0, e: 0, te: 0, hr: 0, hrT: 0, cad: 0, cadT: 0 });
+    const st = (this.stats[this.index] ||= { t: 0, e: 0, te: 0, ne: 0, hr: 0, hrT: 0, cad: 0, cadT: 0 });
     st.t += dt;
     st.e += power * dt;
     st.te += targetW * dt;
+    st.ne += (targetW / this.scale) * dt;
     if (hr > 0) { st.hr += hr * dt; st.hrT += dt; }
     if (cadence > 0) { st.cad += cadence * dt; st.cadT += dt; }
     this.binPower(power, dt);
@@ -442,6 +259,28 @@ export class WorkoutRun {
       name: r.name, time: r.t, target: r.te / r.t, power: r.e / r.t,
       hr: r.hrT ? r.hr / r.hrT : 0, cad: r.cadT ? r.cad / r.cadT : 0,
     }));
+  }
+
+  /**
+   * Najważniejsza część treningu – interwały od 84% FTP: ile sekund zaplanowano i zrobiono, z jaką intensywnością
+   * (level: cel / plan) i jak dokładnie (comp: moc / cel; tylko odcinki ≥ 90 s, bo w krótszych trenażer
+   * nie zdąży dojść do celu). Null, gdy trening nie ma takich odcinków.
+   */
+  keyWork() {
+    const key = this.plan.steps.filter((s) => s.kind === 'work' && (s.from + s.to) / 2 >= 0.84);
+    if (!key.length || this.plan.test) return null;
+    let plan = 0, done = 0, te = 0, ne = 0, e = 0, le = 0;
+    for (const s of key) {
+      plan += s.dur;
+      const st = this.stats[s.i];
+      if (!st) continue;
+      done += Math.min(st.t, s.dur);
+      te += st.te;
+      ne += st.ne || st.te;
+      if (s.dur >= 90) { e += st.e; le += st.te; }
+    }
+    const r = (x) => Math.round(x * 1000) / 1000;
+    return { plan, done: Math.round(done), level: ne ? r(te / ne) : 1, comp: le ? r(e / le) : 1 };
   }
 
   toJSON() {

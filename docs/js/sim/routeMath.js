@@ -286,6 +286,48 @@ export function splitLaps(points, { tolM = 40, awayM = 300, lenTol = 0.03, pathT
   return { lapPoints: pts.slice(0, segs[0][1] + 1), laps: segs.length };
 }
 
+// ---------- Kształt trasy do mapy ----------
+/** Linia jako zwięzły tekst („encoded polyline”, dokładność 1e-5° ≈ 1 m): różnice między kolejnymi punktami. */
+export function encodeLine(points) {
+  const enc = (v) => {
+    let n = v < 0 ? ~(v << 1) : v << 1;
+    let s = '';
+    while (n >= 0x20) { s += String.fromCharCode((0x20 | (n & 0x1f)) + 63); n >>= 5; }
+    return s + String.fromCharCode(n + 63);
+  };
+  let out = '', pLat = 0, pLon = 0;
+  for (const p of points) {
+    const lat = Math.round(p.lat * 1e5), lon = Math.round(p.lon * 1e5);
+    out += enc(lat - pLat) + enc(lon - pLon);
+    pLat = lat;
+    pLon = lon;
+  }
+  return out;
+}
+
+export function decodeLine(str) {
+  const out = [];
+  let i = 0, lat = 0, lon = 0;
+  const next = () => {
+    let n = 0, shift = 0, b;
+    do { b = str.charCodeAt(i++) - 63; n |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20 && i < str.length);
+    return n & 1 ? ~(n >> 1) : n >> 1;
+  };
+  while (i < str.length) {
+    lat += next();
+    lon += next();
+    out.push({ lat: lat / 1e5, lon: lon / 1e5 });
+  }
+  return out;
+}
+
+/** Kształt jednej pętli: punkty co równy odcinek (najwyżej ~maxPts), więc miejsce na mapie = dystans / step. */
+export function trackShape(points, { maxPts = 1200, minStep = 25 } = {}) {
+  const total = cumulative(points).at(-1);
+  const rs = resampleTrack(points, Math.max(minStep, total / maxPts), { exact: true });
+  return { step: Math.round(rs.step * 1000) / 1000, line: encodeLine(rs.points) };
+}
+
 const DEG = Math.PI / 180;
 
 /** Kierunek (azymut) odcinka a→b w stopniach. */

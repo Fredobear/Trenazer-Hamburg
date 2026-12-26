@@ -7,7 +7,7 @@ function nf(d) {
 
 export function fmt(x, d = 0) {
   if (!Number.isFinite(x)) return '—';
-  return nf(d).format(d === 0 ? Math.round(x) : x).replace('-', '−');
+  return nf(d).format((d === 0 ? Math.round(x) : x) || 0).replace('-', '−'); // „|| 0”: bez „−0”
 }
 
 /** Czas w formacie g:mm:ss. */

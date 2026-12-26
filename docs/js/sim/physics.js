@@ -55,3 +55,14 @@ export class BikePhysics {
     return this.v;
   }
 }
+
+/** Czas [s] przejazdu trasy ze stałą mocą, z podjazdami i zwalnianiem przed zakrętami (krok 1 s, najwyżej 24 h). */
+export function rideTime(route, power, params = DEFAULT_PARAMS) {
+  const bike = new BikePhysics(params);
+  let d = 0, t = 0;
+  while (d < route.total && t < 86400) {
+    d += bike.step(power, route.gradeAt(d), 1, route.speedCap(d));
+    t++;
+  }
+  return t;
+}

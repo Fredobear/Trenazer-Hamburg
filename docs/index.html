@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <meta name="theme-color" content="#0b0f14">
+  <meta name="theme-color" content="#0a161d">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Trenażer">
@@ -13,66 +13,165 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
+  <script>
+    // Tuż po aktualizacji strony przeglądarka może mieć część starych plików. Zamiast pustego ekranu – wyjaśnienie.
+    addEventListener('error', function (e) {
+      if (window.trenazerReady || !(e.message || (e.target && e.target.type === 'module'))) return;
+      var b = document.getElementById('banner');
+      if (!b) return;
+      b.className = 'banner';
+      b.hidden = false;
+      b.innerHTML = '<span>Nie wczytało się wszystko – pewnie właśnie pojawiła się nowa wersja. Odśwież za chwilę.</span><button type="button" class="banner-act" onclick="location.reload()">Odśwież</button>';
+    }, true);
+  </script>
 </head>
-<body>
+<body data-view="start">
   <div id="banner" class="banner" hidden></div>
 
-  <header class="topbar">
-    <div class="chips">
-      <button class="chip" id="chip-trainer" data-state="off" title="Połącz trenażer"><span class="dot"></span><span>Trenażer</span></button>
-      <button class="chip" id="chip-hrm" data-state="off" title="Połącz pulsometr"><span class="dot"></span><span>Tętno</span></button>
-      <button class="chip" id="chip-click" title="Połącz manetki"><span class="dots"><span class="dot" id="dot-click-0" data-state="off"></span><span class="dot" id="dot-click-1" data-state="off"></span></span><span>Manetki</span></button>
+  <!-- Start: co jedziesz, czy sprzęt działa, Start -->
+  <main id="view-start" class="view start">
+    <div class="start-scroll">
+      <section class="hero">
+        <div id="hero-map" class="hero-pic"></div>
+        <canvas id="hero-chart" class="hero-pic" aria-label="Przebieg treningu" hidden></canvas>
+        <button type="button" class="icon-btn hero-set" id="btn-settings" aria-label="Ustawienia"></button>
+        <div class="hero-cap"><h1 id="hero-title">Trenażer</h1><p id="hero-sub">&nbsp;</p></div>
+      </section>
+      <div class="start-body">
+        <canvas id="hero-profile" aria-label="Profil wysokości trasy"></canvas>
+        <section class="lamps" aria-label="Sprzęt">
+          <button type="button" id="lamp-trainer" data-state="off"><span class="lamp-n"><i class="dot"></i>Trenażer</span><b id="lv-trainer">Połącz</b></button>
+          <button type="button" id="lamp-hrm" data-state="off"><span class="lamp-n"><i class="dot"></i>Tętno</span><b id="lv-hrm">Połącz</b></button>
+          <button type="button" id="lamp-click"><span class="lamp-n"><i class="dot" id="lamp-click-0" data-state="off"></i><i class="dot" id="lamp-click-1" data-state="off"></i>Manetki</span><b id="lv-click">Połącz</b></button>
+        </section>
+        <section id="start-route" class="start-plan">
+          <div class="bar">
+            <span class="stepper" id="start-laps"><button type="button" data-d="-1" aria-label="Mniej pętli">−</button><span id="start-laps-n">2 pętle</span><button type="button" data-d="1" aria-label="Więcej pętli">+</button></span>
+            <button type="button" class="btn" data-go="routes">Zmień trasę</button>
+          </div>
+          <p class="note" id="pace"></p>
+        </section>
+        <section id="start-workout" class="start-plan" hidden>
+          <div class="power">
+            <div class="power-n"><b id="pw-watts">—</b><span>W</span><small id="pw-note">w najmocniejszych odcinkach</small></div>
+            <div class="power-f"><b id="pw-factor">100%</b><small>moc na dziś</small></div>
+          </div>
+          <p class="note" id="pw-why"></p>
+          <div class="seg" id="feel" role="group" aria-label="Jak nogi dzisiaj?">
+            <button type="button" data-feel="tired">Zmęczone nogi</button><button type="button" data-feel="ok">Normalnie</button><button type="button" data-feel="fresh">Świeże nogi</button>
+          </div>
+          <p class="desc" id="w-desc"></p>
+          <div class="bar"><button type="button" class="btn" data-go="workouts">Inny trening</button><button type="button" class="btn" id="btn-to-route">Wróć do trasy</button></div>
+        </section>
+        <button type="button" class="today" id="today" hidden></button>
+      </div>
     </div>
-    <button type="button" class="lap" id="v-lap" title="Trasa albo trening mocy – zmień">Pętla 1/2</button>
-    <button class="icon" id="btn-full" aria-label="Pełny ekran" title="Pełny ekran" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-    <button class="icon" id="btn-menu" aria-label="Ustawienia">☰</button>
-  </header>
+    <div class="go"><button type="button" id="btn-go">Start</button></div>
+  </main>
 
-  <main class="dash">
-    <section class="hero">
-      <div class="tile grade" id="tile-grade">
-        <div class="label" id="l-grade">Nachylenie</div>
-        <div class="value"><span id="v-grade">0,0</span><span class="unit" id="u-grade">%</span></div>
-        <div class="sub" id="v-grade-sub">płasko</div>
-      </div>
-      <div class="tile speed">
-        <div class="label" id="l-speed">Prędkość</div>
-        <div class="value"><span id="v-speed">0,0</span><span class="unit" id="u-speed">km/h</span></div>
-        <div class="sub" id="v-speed-sub">śr. <b>—</b> km/h</div>
-      </div>
-    </section>
+  <main id="view-workouts" class="view page" hidden>
+    <h1>Treningi</h1>
+    <div id="pick"></div>
+    <div class="filters">
+      <div class="chips" id="w-cats" role="group" aria-label="Rodzaj treningu"></div>
+      <div class="chips" id="w-times" role="group" aria-label="Długość treningu"></div>
+    </div>
+    <div id="workouts"></div>
+  </main>
 
-    <section class="grid">
-      <div class="tile"><div class="label" id="l-power">Moc 3 s</div><div class="value"><span id="v-power">—</span><span class="unit" id="u-power">W</span></div></div>
-      <div class="tile"><div class="label">Tętno</div><div class="value"><span id="v-hr">—</span><span class="unit">bpm</span></div></div>
-      <div class="tile"><div class="label" id="l-cad">Kadencja</div><div class="value"><span id="v-cad">—</span><span class="unit">rpm</span></div></div>
-      <div class="tile gear"><div class="label" id="l-gear">Bieg</div><div class="value"><span id="v-gear">12</span><span class="unit" id="u-gear">/24</span></div><div class="sub" id="s-gear"><span class="lw">przełożenie</span><span class="sw">przeł.</span> <b id="v-ratio">2,40</b></div></div>
-      <div class="tile"><div class="label">Dystans</div><div class="value"><span id="v-dist">0,00</span><span class="unit">km</span></div><div class="sub" id="s-dist"><span class="lw">do mety</span><span class="sw">meta</span> <b id="v-togo">—</b></div></div>
-      <div class="tile"><div class="label">Czas</div><div class="value"><span id="v-time">0:00:00</span></div><div class="sub" id="s-time">meta ~<b id="v-eta">—</b></div></div>
-    </section>
-
-    <section class="avgs">
-      <div><span class="label">Śr. moc</span><b id="a-power">—</b><small>W</small></div>
-      <div><span class="label" id="l-a-speed">Śr. prędkość</span><b id="a-speed">—</b><small id="u-a-speed">km/h</small></div>
-      <div><span class="label">Śr. tętno</span><b id="a-hr">—</b><small>bpm</small></div>
-      <div><span class="label">NP</span><b id="a-np">—</b><small>W</small></div>
-    </section>
-
-    <section class="charts">
-      <canvas id="c-ahead" aria-label="Najbliższe kilometry albo minuty treningu"></canvas>
-      <canvas id="c-profile" aria-label="Profil całej trasy albo całego treningu"></canvas>
+  <main id="view-routes" class="view page" hidden>
+    <h1>Trasy</h1>
+    <div id="routes"></div>
+    <section class="add-route">
+      <h2>Inna trasa z pliku</h2>
+      <p class="note">GPX albo TCX – z Garmin Connect, Stravy, Komoota, RideWithGPS lub od organizatora zawodów. Pętle, podjazdy, zakręty i wysokości aplikacja ustawi sama.</p>
+      <button type="button" class="btn" id="m-btn-gpx">Wczytaj plik</button>
+      <input type="file" id="f-gpx" hidden>
+      <p class="note" id="m-route"></p>
     </section>
   </main>
 
-  <footer class="controls">
-    <button id="btn-down" class="gearbtn" aria-label="Lżejszy bieg">−</button>
-    <button id="btn-start" class="primary">Start</button>
-    <button id="btn-up" class="gearbtn" aria-label="Cięższy bieg">+</button>
-  </footer>
+  <main id="view-progress" class="view page" hidden>
+    <h1>Postępy</h1>
+    <section id="p-form"></section>
+    <section id="p-strips" class="s-sec"></section>
+    <section class="s-sec"><h2>FTP</h2><div id="p-ftp"></div>
+      <label class="row"><span>Dopasowuj moc do formy <small>FTP po każdej jeździe, moc na dziś i korekty w trakcie treningu</small></span><input type="checkbox" class="s-adapt"></label></section>
+    <section class="s-sec"><h2>Tygodnie</h2><div id="p-weeks"></div></section>
+    <section class="s-sec"><h2>Jazdy</h2><div id="p-rides"></div></section>
+    <p class="note">Liczą się tylko jazdy z tej aplikacji na tym telefonie. Biegania, pływania i jazd na zewnątrz aplikacja nie widzi – dlatego na ekranie Start możesz zaznaczyć zmęczone nogi.</p>
+  </main>
+
+  <nav class="tabs" aria-label="Ekrany">
+    <button type="button" data-go="start" aria-current="page"></button>
+    <button type="button" data-go="workouts"></button>
+    <button type="button" data-go="routes"></button>
+    <button type="button" data-go="progress"></button>
+  </nav>
+
+  <!-- W trakcie jazdy -->
+  <div id="view-ride" class="cockpit" hidden>
+    <header class="topbar">
+      <button type="button" class="chip" id="chip-trainer" data-state="off"><i class="dot"></i><span>Trenażer</span></button>
+      <button type="button" class="chip" id="chip-hrm" data-state="off"><i class="dot"></i><span>Tętno</span></button>
+      <button type="button" class="chip" id="chip-click"><i class="dot" id="dot-click-0" data-state="off"></i><i class="dot" id="dot-click-1" data-state="off"></i><span>Manetki</span></button>
+      <span class="lap" id="v-lap">Pętla 1/2</span>
+      <button type="button" class="icon-btn" id="btn-full" aria-label="Pełny ekran" hidden></button>
+      <button type="button" class="icon-btn" id="btn-menu" aria-label="Ustawienia"></button>
+    </header>
+
+    <main class="dash">
+      <section class="hero2">
+        <div class="field big grade" id="tile-grade">
+          <span class="wedge" aria-hidden="true"></span>
+          <div class="label" id="l-grade">Nachylenie</div>
+          <div class="value"><span id="v-grade">0,0</span><span class="unit" id="u-grade">%</span></div>
+          <div class="sub" id="v-grade-sub">płasko</div>
+        </div>
+        <div class="field big speed">
+          <div class="label" id="l-speed">Prędkość</div>
+          <div class="value"><span id="v-speed">0,0</span><span class="unit" id="u-speed">km/h</span></div>
+          <div class="sub" id="v-speed-sub">śr. <b>—</b> km/h</div>
+        </div>
+      </section>
+      <section class="grid6">
+        <div class="field"><div class="label" id="l-power">Moc 3 s</div><div class="value"><span id="v-power">—</span><span class="unit" id="u-power">W</span></div><div class="sub" id="s-power">&nbsp;</div></div>
+        <div class="field"><div class="label">Tętno</div><div class="value"><span id="v-hr">—</span><span class="unit">bpm</span></div><div class="sub" id="s-hr">&nbsp;</div></div>
+        <div class="field"><div class="label" id="l-cad">Kadencja</div><div class="value"><span id="v-cad">—</span></div><div class="sub" id="s-cad">obr./min</div></div>
+        <div class="field gear" id="tile-gear"><div class="label" id="l-gear">Bieg</div><div class="value"><span id="v-gear">12</span><span class="unit" id="u-gear">/24</span></div><div class="sub" id="s-gear"><span class="lw">przełożenie</span><span class="sw">przeł.</span> <b id="v-ratio">2,40</b></div></div>
+        <div class="field"><div class="label">Dystans</div><div class="value"><span id="v-dist">0,00</span><span class="unit">km</span></div><div class="sub" id="s-dist"><span class="lw">do mety</span><span class="sw">meta</span> <b id="v-togo">—</b></div></div>
+        <div class="field"><div class="label">Czas</div><div class="value"><span id="v-time">0:00:00</span></div><div class="sub" id="s-time">meta ~<b id="v-eta">—</b></div></div>
+      </section>
+      <section class="avgs">
+        <div><span class="label">Śr. moc</span><b id="a-power">—</b><small>W</small></div>
+        <div><span class="label" id="l-a-speed">Śr. prędkość</span><b id="a-speed">—</b><small id="u-a-speed">km/h</small></div>
+        <div><span class="label">Śr. tętno</span><b id="a-hr">—</b><small>bpm</small></div>
+        <div><span class="label" id="l-a-np">W górę</span><b id="a-np">—</b><small id="u-a-np">m</small></div>
+      </section>
+      <section class="charts">
+        <canvas id="c-ahead" aria-label="Najbliższe kilometry albo minuty treningu"></canvas>
+        <canvas id="c-profile" aria-label="Profil całej trasy albo całego treningu"></canvas>
+      </section>
+    </main>
+
+    <footer class="controls">
+      <button type="button" id="btn-down" class="gearbtn" aria-label="Lżejszy bieg">−</button>
+      <button type="button" id="btn-start">Pauza</button>
+      <button type="button" id="btn-up" class="gearbtn" aria-label="Cięższy bieg">+</button>
+    </footer>
+  </div>
+
+  <dialog id="summary" class="full"><div id="sum" class="sum"></div></dialog>
 
   <dialog id="menu">
     <form method="dialog" class="sheet">
-      <header class="sheet-head"><h2>Ustawienia</h2><button class="icon" value="close" aria-label="Zamknij">✕</button></header>
+      <header class="sheet-head"><h2>Ustawienia</h2><button class="icon-btn" value="close" aria-label="Zamknij"></button></header>
+
+      <section id="set-ride" hidden>
+        <h3>Trwająca jazda</h3>
+        <div class="row"><span>Zakończ i pokaż podsumowanie <small>to samo co Pauza → Zakończ</small></span><button type="button" id="m-btn-finish">Zakończ</button></div>
+        <div class="row"><span>Odrzuć i zacznij od nowa <small>bez zapisywania</small></span><button type="button" id="m-btn-reset" class="danger">Odrzuć</button></div>
+      </section>
 
       <section>
         <h3>Sprzęt</h3>
@@ -81,18 +180,12 @@
         <div class="row"><span><span id="m-click-0-title">Manetka 1</span> <small id="m-click-0">—</small></span><button type="button" id="m-btn-click-0">Połącz</button></div>
         <div class="row"><span><span id="m-click-1-title">Manetka 2</span> <small id="m-click-1">—</small></span><button type="button" id="m-btn-click-1">Połącz</button></div>
         <p class="hint">Manetki łączysz osobno, jedną po drugiej. Przed wyborem naciśnij przycisk na manetce, żeby się obudziła (obie nazywają się „Zwift Click”), i nie wybieraj trenażera. <b>Prawa sama wystarczy:</b> „+” = cięższy bieg, „B” = lżejszy. Lewa: „−” = lżejszy, ale bez odblokowania w aplikacji Zwift po minucie przestaje wysyłać przyciski – wtedy zmieniaj w dół przyciskiem „B”. Manetek nie paruj z trenażerem (KICKR Bridge) – wtedy trzyma je trenażer i aplikacja ich nie widzi.</p>
-        <label class="row"><span>Zmiana biegów <small id="m-shift">—</small></span>
-          <select id="s-shift">
-            <option value="auto">W trenażerze – od razu, jak Zwift/Rouvy</option>
-            <option value="ftms">Przez nachylenie FTMS – awaryjnie</option>
-          </select>
-        </label>
-        <label class="row"><span>Ta sama prędkość w zegarku Garmin <small id="m-match">—</small></span><input type="checkbox" id="s-match"></label>
-        <label class="row"><span>Tryb demo (bez sprzętu)</span><input type="checkbox" id="s-demo"></label>
       </section>
 
-      <section>
+      <section id="set-rider">
         <h3>Zawodnik</h3>
+        <label class="row"><span>FTP – moc progowa <small id="m-ftp">—</small></span><span><input type="number" id="s-ftp" min="80" max="600" step="1" inputmode="numeric"> W</span></label>
+        <label class="row"><span>Tętno maksymalne <small id="m-hrmax">—</small></span><span><input type="number" id="s-hrmax" min="120" max="220" step="1" inputmode="numeric" placeholder="auto"> bpm</span></label>
         <label class="row"><span>Masa ciała</span><span><input type="number" id="s-rider" min="35" max="160" step="0.5" inputmode="decimal"> kg</span></label>
         <label class="row"><span>Masa roweru z wyposażeniem <small>rower, bidony, kask, buty</small></span><span><input type="number" id="s-bike" min="5" max="30" step="0.1" inputmode="decimal"> kg</span></label>
         <label class="row"><span>Pozycja</span>
@@ -102,21 +195,11 @@
             <option value="hoods">Szosowa – klamki (CdA 0,36)</option>
           </select>
         </label>
-        <label class="row"><span>Realizm podjazdów <small id="s-diff-v">100%</small></span><input type="range" id="s-diff" min="30" max="100" step="5"></label>
       </section>
 
-      <section id="m-route-sec">
-        <h3>Trasa</h3>
-        <div id="m-routes" class="routes"></div>
-        <p class="hint" id="m-route">—</p>
-        <div class="row"><span>Inna trasa z pliku <small>GPX albo TCX – z Garmin Connect, Stravy, Komoota, RideWithGPS lub od organizatora zawodów. Pętle, podjazdy, zakręty i wysokości aplikacja ustawi sama.</small></span><button type="button" id="m-btn-gpx">Wczytaj plik</button></div>
-        <input type="file" id="f-gpx" hidden>
-      </section>
-
-      <section id="m-workouts-sec">
-        <h3>Trening mocy – zamiast trasy</h3>
-        <p class="hint">Trenażer sam trzyma zadaną moc (tryb ERG), Ty tylko kręcisz – kadencja według opisu odcinka. Moce liczone od Twojego FTP. Przyciski −/+ (i manetki) zmieniają intensywność o 2%. Powrót do trasy: „Jedź tą trasą” wyżej.</p>
-        <label class="row"><span>FTP – moc progowa <small id="m-ftp">—</small></span><span><input type="number" id="s-ftp" min="80" max="600" step="1" inputmode="numeric"> W</span></label>
+      <section>
+        <h3>Treningi mocy</h3>
+        <label class="row"><span>Dopasowuj moc do formy <small id="m-adapt">—</small></span><input type="checkbox" class="s-adapt"></label>
         <label class="row"><span>Sterowanie mocą <small id="m-erg">—</small></span>
           <select id="s-erg">
             <option value="auto">Trenażer trzyma moc (ERG)</option>
@@ -124,16 +207,19 @@
             <option value="off">Ręcznie – sam dobierasz biegi</option>
           </select>
         </label>
-        <div class="cats" id="w-cats"></div>
-        <div id="m-workouts" class="routes"></div>
       </section>
 
       <section>
-        <h3>Jazda</h3>
-        <div class="row"><span>Zakończ i pokaż podsumowanie <small>to samo co Pauza → Zakończ</small></span><button type="button" id="m-btn-finish">Zakończ</button></div>
-        <div class="row"><span>Zacznij od nowa</span><button type="button" id="m-btn-reset" class="danger">Wyzeruj</button></div>
-        <div class="row"><span>Poprzednie jazdy i treningi</span><button type="button" id="m-btn-history">Pokaż</button></div>
-        <p class="hint">Ekran ma być stale włączony: w iPhonie ustaw Ustawienia → Ekran i jasność → Autoblokada → Nigdy (na czas jazdy).</p>
+        <h3>Jazda po trasie</h3>
+        <label class="row"><span>Zmiana biegów <small id="m-shift">—</small></span>
+          <select id="s-shift">
+            <option value="auto">W trenażerze – od razu, jak Zwift/Rouvy</option>
+            <option value="ftms">Przez nachylenie FTMS – awaryjnie</option>
+          </select>
+        </label>
+        <label class="row"><span>Realizm podjazdów <small id="s-diff-v">100%</small></span><input type="range" id="s-diff" min="30" max="100" step="5"></label>
+        <label class="row"><span>Ta sama prędkość w zegarku Garmin <small id="m-match">—</small></span><input type="checkbox" id="s-match"></label>
+        <label class="row"><span>Podkład mapy <small>obrazy mapy z OpenStreetMap; bez niego widać sam kształt trasy</small></span><input type="checkbox" id="s-tiles"></label>
       </section>
 
       <section id="m-app">
@@ -148,11 +234,13 @@
           <li>Ikona (opcjonalnie): przy dodawaniu dotknij ikony → <b>Wybierz zdjęcie</b>. Obrazek zapiszesz przyciskiem niżej (w Safari: przytrzymaj obrazek → Dodaj do Zdjęć).</li>
         </ol>
         <div class="row"><span>Ikona aplikacji</span><button type="button" id="m-btn-icon">Pokaż ikonę</button></div>
+        <p class="hint">Na czas jazdy ustaw w iPhonie Ustawienia → Ekran i jasność → Autoblokada → Nigdy.</p>
       </section>
 
       <section>
         <h3>Diagnostyka</h3>
-        <textarea id="m-log" readonly rows="8"></textarea>
+        <label class="row"><span>Tryb demo <small>wirtualny trenażer i tętno, bez sprzętu; te jazdy nie liczą się do formy</small></span><input type="checkbox" id="s-demo"></label>
+        <textarea id="m-log" readonly rows="8" aria-label="Dziennik"></textarea>
         <div class="row"><span><small id="m-diag">—</small></span><button type="button" id="m-btn-copy">Kopiuj dziennik</button></div>
       </section>
     </form>
@@ -160,14 +248,14 @@
 
   <dialog id="route-dlg">
     <form method="dialog" class="sheet">
-      <header class="sheet-head"><h2>Nowa trasa</h2><button class="icon" value="cancel" aria-label="Zamknij">✕</button></header>
+      <header class="sheet-head"><h2>Nowa trasa</h2><button class="icon-btn" value="cancel" aria-label="Zamknij"></button></header>
       <label class="row"><span>Nazwa</span><input type="text" id="r-name" maxlength="80" autocomplete="off" enterkeyhint="done"></label>
       <div class="r-pics">
-        <svg id="r-shape" viewBox="0 0 100 100" role="img" aria-label="Kształt trasy: zielona kropka to start"></svg>
+        <svg id="r-shape" viewBox="0 0 100 100" role="img" aria-label="Kształt trasy: jasna kropka to start"></svg>
         <canvas id="r-profile" aria-label="Profil wysokości trasy"></canvas>
       </div>
       <div class="row" id="r-ele-row" hidden><span><span id="r-ele-why">Plik nie ma wysokości.</span> <small>Pobiorę je z darmowej mapy terenu (Open-Meteo, model Copernicus). Wysyłane są tylko współrzędne trasy.</small></span><button type="button" id="r-btn-ele">Pobierz wysokości</button></div>
-      <div id="r-facts" class="sum facts"></div>
+      <div id="r-facts" class="r-facts"></div>
       <div class="row" id="r-laps-row"><span>Liczba pętli <small id="r-total">—</small></span><span class="stepper"><button type="button" id="r-laps-minus" aria-label="Mniej pętli">−</button><b id="r-laps">1</b><button type="button" id="r-laps-plus" aria-label="Więcej pętli">+</button></span></div>
       <p class="hint warn" id="r-note" hidden></p>
       <div class="row end"><button value="cancel">Anuluj</button><button type="button" id="r-btn-save" class="primary">Zapisz i jedź</button></div>
@@ -179,17 +267,9 @@
       <h2>Pauza</h2>
       <p id="pause-text" class="pause-text"></p>
       <div class="pause-btns">
-        <button value="resume" class="primary">▶ Wznów</button>
-        <button value="finish" class="stop">■ Zakończ i pokaż podsumowanie</button>
+        <button value="resume" class="primary">Wznów</button>
+        <button value="finish" class="stop">Zakończ i pokaż podsumowanie</button>
       </div>
-    </form>
-  </dialog>
-
-  <dialog id="summary">
-    <form method="dialog" class="sheet">
-      <header class="sheet-head"><h2 id="sum-title">Podsumowanie</h2><button class="icon" value="close" aria-label="Zamknij">✕</button></header>
-      <div id="sum-body" class="sum"></div>
-      <div class="row end"><button value="close" class="primary">OK</button></div>
     </form>
   </dialog>
 
@@ -201,7 +281,7 @@
     </form>
   </dialog>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <script type="module" src="js/app.js"></script>
 </body>

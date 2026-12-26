@@ -1,5 +1,5 @@
 // Model trasy: wysokość i nachylenie w funkcji przejechanego dystansu (z pętlami).
-import { grades } from './routeMath.js';
+import { grades, decodeLine } from './routeMath.js';
 
 export class Route {
   constructor(data) {
@@ -23,6 +23,47 @@ export class Route {
   }
 
   get totalGain() { return (this.stats.gain || 0) * this.laps; }
+
+  /** Suma podjazdów i zjazdów [m] od startu do dystansu d (z pełnymi pętlami). */
+  climbedTo(d) {
+    if (!this._up) {
+      const n = this.ele.length;
+      this._up = new Float64Array(n);
+      this._down = new Float64Array(n);
+      for (let i = 1; i < n; i++) {
+        const dz = this.ele[i] - this.ele[i - 1];
+        this._up[i] = this._up[i - 1] + Math.max(0, dz);
+        this._down[i] = this._down[i - 1] + Math.max(0, -dz);
+      }
+    }
+    const x = Math.max(0, Math.min(this.total, d));
+    const full = this.lapIndex(x);
+    const last = this.ele.length - 1;
+    return {
+      up: full * this._up[last] + this.sample(this._up, x),
+      down: full * this._down[last] + this.sample(this._down, x),
+    };
+  }
+
+  /** Punkty jednej pętli do mapy (co data.shape.step metrów) albo null, gdy trasa nie ma współrzędnych. */
+  get shape() {
+    if (this._shape === undefined) {
+      const s = this.data.shape;
+      const pts = s?.line ? decodeLine(s.line) : null;
+      this._shape = pts?.length > 1 ? pts : null;
+    }
+    return this._shape;
+  }
+
+  /** Miejsce na mapie w odległości d od startu (albo null). */
+  posAt(d) {
+    const pts = this.shape;
+    if (!pts) return null;
+    const x = (this.local(d) / this.lapLength) * (pts.length - 1);
+    const i = Math.min(pts.length - 2, Math.floor(x));
+    const a = pts[i], b = pts[i + 1], t = x - i;
+    return { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t };
+  }
 
   lapIndex(d) { return Math.min(this.laps - 1, Math.max(0, Math.floor(d / this.lapLength))); }
 
